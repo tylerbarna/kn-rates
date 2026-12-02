@@ -20,8 +20,9 @@ from typing import Dict, Optional
 import numpy as np
 
 from . import analysis as A
-from .notebook import Context, all_limits, setup
+from .notebook import Context, all_limits, extract_search_efficiency, setup
 from .snapshot import REPO_ROOT
+from .stats import poisson_factor, validate_eps_pipe, validate_eps_pipe_err
 
 DEFAULT_MACROS_PATH = REPO_ROOT / "paper" / "numbers.tex"
 DEFAULT_PAPER2_MACROS_PATH = REPO_ROOT / "paper" / "numbers_paper2.tex"
@@ -30,15 +31,39 @@ POLAR_MODEL = "Bu2026Fixed"
 ISO_MODEL = "Bu2026Vary"
 
 
-def compute_paper1_macros(ctx: Optional[Context] = None, snapshot: str = "latest") -> Dict[str, str]:
+def compute_paper1_macros(
+    ctx: Optional[Context] = None,
+    snapshot: str = "latest",
+    *,
+    eps_pipe: Optional[float] = None,
+    eps_pipe_err: Optional[float] = None,
+    n_obs: Optional[int] = None,
+) -> Dict[str, str]:
     """Compute all Paper I LaTeX macro strings (strictly alphabetical names) from ``ctx``."""
     if ctx is None:
         ctx = setup(snapshot, quiet=True)
+
+    eff_info = extract_search_efficiency(ctx.search_snap)
+    eff_eps = validate_eps_pipe(eff_info["eps_pipe"] if eps_pipe is None else eps_pipe)
+    raw_err = eff_info["eps_pipe_err"] if eps_pipe_err is None else eps_pipe_err
+    eff_err = validate_eps_pipe_err(raw_err)
+    eff_nobs = eff_info["n_obs"] if n_obs is None else n_obs
+    poisson_factor(0.95, eff_nobs)
+    eff_nobs_int = int(eff_nobs)
 
     runs = ctx.runs
     lim = ctx.lim
     polar = lim.loc[POLAR_MODEL]
     iso = lim.loc[ISO_MODEL]
+    lim_obs = A.headline_limits(
+        runs,
+        [POLAR_MODEL, ISO_MODEL],
+        eps_pipe=eff_eps,
+        eps_pipe_err=eff_err,
+        n_obs=eff_nobs_int,
+    ).set_index("model")
+    obs_polar = lim_obs.loc[POLAR_MODEL]
+    obs_iso = lim_obs.loc[ISO_MODEL]
 
     dur = float(runs.loc[runs["model"] == POLAR_MODEL, "survey_duration_years"].iloc[0])
     cmp = A.andreoni_comparison(ctx.tm, runs, [POLAR_MODEL, ISO_MODEL]).set_index("model")
@@ -69,12 +94,21 @@ def compute_paper1_macros(ctx: Optional[Context] = None, snapshot: str = "latest
 
     macros = {
         "SurveyDurationYr": f"{dur:.3f}",
+        "EpsPipe": f"{eff_eps:.4f}",
+        "EpsPipeErr": f"{eff_err:.4f}",
+        "NObs": f"{eff_nobs_int}",
         "VTPolar": f"{float(polar['vt_gpc3_yr']):.4f}",
         "VTPolarMilli": f"{float(polar['vt_gpc3_yr']) * 1e3:.2f}",
+        "VTPolarEff": f"{float(obs_polar['vt_eff_gpc3_yr']):.4f}",
+        "VTPolarEffMilli": f"{float(obs_polar['vt_eff_gpc3_yr']) * 1e3:.2f}",
         "RlimPolarIdeal": f"{float(polar['r95']):.0f}",
+        "RlimPolarObs": f"{float(obs_polar['r95']):.0f}",
         "VTIsotropic": f"{float(iso['vt_gpc3_yr']):.4f}",
         "VTIsotropicMilli": f"{float(iso['vt_gpc3_yr']) * 1e3:.2f}",
+        "VTIsotropicEff": f"{float(obs_iso['vt_eff_gpc3_yr']):.4f}",
+        "VTIsotropicEffMilli": f"{float(obs_iso['vt_eff_gpc3_yr']) * 1e3:.2f}",
         "RlimIsotropicIdeal": f"{float(iso['r95']):.0f}",
+        "RlimIsotropicObs": f"{float(obs_iso['r95']):.0f}",
         "PolarOverIsoRatio": f"{float(polar['vt_gpc3_yr']) / float(iso['vt_gpc3_yr']):.1f}",
         "PolarZNinetyNine": f"{z99_polar:.3f}",
         "PolarDLNinetyNineMpc": f"{dq_polar['dL99']:.0f}",

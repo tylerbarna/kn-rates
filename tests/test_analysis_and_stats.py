@@ -21,15 +21,47 @@ def test_poisson_factor_and_rate_upper_limit_exact_identities() -> None:
         S.poisson_factor(0.0)
     with pytest.raises(ValueError, match="cl"):
         S.poisson_factor(1.0)
+    with pytest.raises(ValueError, match="cl"):
+        S.poisson_factor(float("nan"))
+    for bad_n in (-1, 1.5, True, False, np.bool_(True), np.bool_(False), np.array(True, dtype=object)):
+        with pytest.raises(ValueError, match="n_obs"):
+            S.poisson_factor(0.95, n_obs=bad_n)
+    for bad_cl in (True, False, np.bool_(True), np.bool_(False), np.array(True, dtype=object), np.array(False, dtype=object)):
+        with pytest.raises(ValueError, match="cl"):
+            S.poisson_factor(bad_cl, n_obs=0)
+    for bad_eps in (
+        0.0, -0.2, 1.01, float("nan"), float("inf"),
+        True, False, np.bool_(True), np.bool_(False),
+        np.array(True, dtype=object), np.array(False, dtype=object),
+    ):
+        with pytest.raises(ValueError, match="eps_pipe"):
+            S.validate_eps_pipe(bad_eps)
+    for bad_err in (
+        -0.1, float("nan"), float("inf"),
+        True, False, np.bool_(True), np.bool_(False),
+        np.array(True, dtype=object), np.array(False, dtype=object),
+    ):
+        with pytest.raises(ValueError, match="eps_pipe_err"):
+            S.validate_eps_pipe_err(bad_err)
+    with pytest.raises(ValueError, match="eps_pipe"):
+        S.rate_upper_limit(0.01, eps_pipe=np.array(True, dtype=object))
 
     for cl in (0.90, 0.95, 0.99):
+        prev_mu = 0.0
         for n_obs in (0, 1, 3, 7):
             mu = S.poisson_factor(cl=cl, n_obs=n_obs)
+            assert mu > prev_mu
+            prev_mu = mu
             assert _poisson_cdf(n_obs, mu) == pytest.approx(1.0 - cl, abs=1e-11)
 
-    arr = S.rate_upper_limit([0.0, -1.0, 2.0], cl=0.95, n_obs=0)
-    assert np.isnan(arr[0]) and np.isnan(arr[1])
-    assert arr[2] == pytest.approx(-math.log(0.05) / 2.0, rel=1e-12)
+    arr = S.rate_upper_limit([0.0, -1.0, float("nan"), float("inf"), 2.0], cl=0.95, n_obs=0, eps_pipe=0.5)
+    assert np.all(np.isnan(arr[:4]))
+    assert arr[4] == pytest.approx(-math.log(0.05) / (2.0 * 0.5), rel=1e-12)
+    assert math.isnan(S.rate_upper_limit(0.0))
+    assert math.isnan(S.rate_upper_limit(float("inf")))
+    assert S.rate_upper_limit(2.0, n_obs=2, eps_pipe=0.8) == pytest.approx(
+        S.poisson_factor(0.95, n_obs=2) / (2.0 * 0.8), rel=1e-12
+    )
 
 
 def test_clopper_pearson_binned_efficiency_and_hypergeom_subsampling() -> None:
@@ -148,3 +180,94 @@ def test_literature_lookup_aliases_and_validation() -> None:
         L.lookup("nonexistent_paper_2099")
     with pytest.raises(KeyError):
         L.select(["andreoni2020_gw170817"], kind="gw_rates")
+
+
+def test_stats_and_analysis_edge_cases_and_eps_pipe_threading() -> None:
+    # Clopper-Pearson validation (including np.bool_ rejection)
+    for bad_args in (
+        (-1, 10), (11, 10), (0, 0), (True, 10), (1, 10, 1.5),
+        (np.bool_(True), 10), (1, np.bool_(True)), (1, 10, np.bool_(True)), (1, 10, np.bool_(False)),
+        (np.array(True, dtype=object), 10), (1, np.array(True, dtype=object)), (1, 10, np.array(True, dtype=object)),
+    ):
+        with pytest.raises(ValueError):
+            S.clopper_pearson(*bad_args)
+
+    # binned_efficiency with empty n=0 bin
+    df_eff = S.binned_efficiency([0.1], np.array([0.0, 0.5, 1.0]), np.array([10, 0]))
+    assert df_eff.loc[1, "n_injected"] == 0
+    assert math.isnan(df_eff.loc[1, "efficiency"])
+    assert math.isnan(df_eff.loc[1, "eff_lo"])
+
+    # hypergeom edge cases: k=0, k=n, n_sub=n
+    assert np.all(S.hypergeom_subsample_counts(0, 10, 5, size=10) == 0)
+    assert np.all(S.hypergeom_subsample_counts(10, 10, 5, size=10) == 5)
+    assert np.all(S.hypergeom_subsample_counts(7, 10, 10, size=10) == 7)
+
+    # pooled_vt empty / m=1 / n_det=0 / non-finite rows
+    empty_p = S.pooled_vt(pd.DataFrame())
+    assert empty_p["n_runs"] == 0 and math.isnan(empty_p["vt"])
+    one_p = S.pooled_vt(pd.DataFrame({"vt_gpc3_yr": [0.02, np.inf], "n_simulated": [1000, 1000], "n_detected": [0, 5]}))
+    assert one_p["n_runs"] == 1
+    assert math.isnan(one_p["vt_err_empirical"])
+    assert math.isinf(one_p["vt_err_binomial"])
+
+    # summarize_runs empty, single-run binomial fallback, and eps_pipe/n_obs scaling without double multiplication
+    empty_s = S.summarize_runs(pd.DataFrame(columns=["model", "vt_gpc3_yr", "n_simulated", "n_detected"]))
+    assert empty_s.empty and {"model", "vt_gpc3_yr", "vt_eff_gpc3_yr", "r95"} <= set(empty_s.columns)
+
+    runs = pd.DataFrame({
+        "model": ["M1", "M1"],
+        "task_id": ["000", "001"],
+        "n_simulated": [1000, 1000],
+        "n_detected": [10, 30],
+        "vt_gpc3_yr": [0.01, 0.03],
+        "z_max": [0.15, 0.15],
+        "survey_duration_years": [8.0, 8.0],
+        "survey_omega_sr": [7.0, 7.0],
+    })
+    s_obs = S.summarize_runs(runs, eps_pipe=0.5, eps_pipe_err=0.05, n_obs=1).iloc[0]
+    assert s_obs["vt_gpc3_yr"] == pytest.approx(0.02)
+    assert s_obs["vt_eff_gpc3_yr"] == pytest.approx(0.01)
+    assert s_obs["r95"] == pytest.approx(S.poisson_factor(0.95, 1) / 0.01)
+    assert s_obs["median_of_run_r95"] >= s_obs["r95"]
+    for bad_b in (True, False, np.bool_(True), np.bool_(False), np.array(True, dtype=object), np.array(False, dtype=object)):
+        with pytest.raises(ValueError):
+            S.summarize_runs(runs, eps_pipe=bad_b)
+        with pytest.raises(ValueError):
+            S.summarize_runs(runs, eps_pipe_err=bad_b)
+        with pytest.raises(ValueError):
+            S.summarize_runs(runs, n_obs=bad_b)
+        with pytest.raises(ValueError):
+            S.summarize_runs(runs, cl=bad_b)
+
+    # Analysis functions: redshift efficiency, cumulative VT, subsampling, distance quantiles, criteria response
+    zh = pd.DataFrame({
+        "model": ["M1", "M1", "M1"],
+        "z_lo": [0.00, 0.05, 0.10],
+        "z_hi": [0.05, 0.10, 0.15],
+        "n_detected": [10, 20, 10],
+    })
+    ez = A.efficiency_vs_redshift(zh, runs, "M1")
+    assert len(ez) == 3 and ez["n_injected"].sum() == pytest.approx(2000.0, rel=1e-6)
+    cv = A.cumulative_vt_vs_redshift(zh, runs, "M1")
+    assert cv["vt_fraction_below"].iloc[-1] == pytest.approx(1.0)
+    dq = A.distance_quantiles(zh, "M1", q=(0.5, 0.99))
+    assert 0.0 < dq["dL50"] < dq["dL99"]
+    sc = A.subsampling_convergence(runs, "M1", [200, 2000], n_draws=20)
+    assert list(sc["n_injected"]) == [200, 2000]
+
+    # Empty / eps_pipe checks on vt_by_epoch, vt_in_window, andreoni_comparison, criteria_response
+    assert A.vt_by_epoch(pd.DataFrame(), runs, "M1").empty
+    win_empty = A.vt_in_window(pd.DataFrame(), runs, "M1", "2018-03", "2020-01")
+    assert win_empty["n_months"] == 0 and math.isnan(win_empty["r95"])
+
+    s1 = pd.DataFrame({
+        "model": ["M1"] * 3,
+        "varied": ["min_fade_rate"] * 3,
+        "min_fade_rate": [0.1, 0.3, 0.5],
+        "effective_vt_gpc3_yr": [0.02, 0.01, 0.005],
+    })
+    fid = pd.DataFrame({"model": ["M1"], "effective_vt_gpc3_yr": [0.01]})
+    resp = A.criteria_response(s1, fid, fiducial={"min_fade_rate": 0.3})
+    assert resp.iloc[0]["vt_max_over_min"] == pytest.approx(4.0)
+    assert resp.iloc[0]["elasticity"] < 0.0

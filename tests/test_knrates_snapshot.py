@@ -125,3 +125,89 @@ def test_retired_population_may_disappear_but_others_may_not():
     assert any("retired population BroadPrior_Isotropic" in w for w in warnings)
     _, errors, _ = collect.validate_tables({"suite03_runs": s3({"AT2017gfo_FixedView": 2})}, prev)
     assert any("AT2017gfo_FixedView has 2 runs" in e for e in errors)
+
+
+def test_snapshot_api_and_collect_validation_branches(tmp_path: Path):
+    import pandas as pd
+
+    snap = snapshot.Snapshot(
+        tables={
+            "suite01_runs": pd.DataFrame({"model": ["Bu2026Fixed", "Metzger"], "vt_gpc3_yr": [0.01, 0.02]}),
+            "meta_only": pd.DataFrame({"x": [1]}),
+        },
+        manifest={"created_utc": "20261201T000000Z", "git": {"commit": "abcdef1234"}, "warnings": ["w1"], "skipped_files": ["s1"]},
+        path=tmp_path / "snap.zip",
+    )
+    assert "suite01_runs" in snap
+    assert snap.get("missing") is None
+    with pytest.raises(KeyError):
+        _ = snap["missing"]
+    sub_list = snap.exclude_models(["Metzger"])
+    assert sub_list["suite01_runs"]["model"].tolist() == ["Bu2026Fixed"]
+    sub_pred = snap.exclude_models(lambda m: "Bu2026" in m)
+    assert sub_pred["suite01_runs"]["model"].tolist() == ["Metzger"]
+    desc = snap.describe()
+    assert "snap.zip" in desc and "build warning" in desc and "skipped" in desc
+
+    # Ambiguous and missing snapshot resolution
+    (tmp_path / "knrates_results_20261201T000000Z.zip").write_bytes(b"")
+    (tmp_path / "knrates_results_20261201T010000Z.zip").write_bytes(b"")
+    old_dir = snapshot.SNAPSHOT_DIR
+    try:
+        snapshot.SNAPSHOT_DIR = tmp_path
+        with pytest.raises(ValueError, match="ambiguous"):
+            snapshot.load_snapshot("20261201")
+        with pytest.raises(FileNotFoundError):
+            snapshot.load_snapshot("20990101")
+    finally:
+        snapshot.SNAPSHOT_DIR = old_dir
+
+    # Privacy violation check in collect.validate_tables
+    _, priv_errors, _ = collect.validate_tables({"bad_tbl": pd.DataFrame({"forcediffimflux": [1.0]})})
+    assert any("forbidden" in e for e in priv_errors)
+
+    # _check_runs error/warning branches
+    bad_df = pd.DataFrame([
+        {
+            "model": "Bu2026Fixed", "task_id": "0", "run_index": 0, "seed": 42,
+            "file_timestamp": "2026-11-01_00:00:00",
+            "n_simulated": 0, "n_detected": 0, "n_detected_sources_listed": 1,
+            "efficiency": 0.5, "efficiency_file": 0.1,
+            "vt_gpc3_yr": -1.0, "survey_duration_years": 50.0, "z_max": 0.15,
+        },
+        {
+            "model": "Bu2026Fixed", "task_id": "0", "run_index": 0, "seed": 42,
+            "file_timestamp": "2026-11-02_00:00:00",
+            "n_simulated": 1000, "n_detected": 200, "n_detected_sources_listed": 200,
+            "efficiency": 0.2, "efficiency_file": 0.2,
+            "vt_gpc3_yr": 0.01, "survey_duration_years": 8.0, "z_max": 0.15,
+        },
+    ])
+    errs, warns = [], []
+    deduped = collect._check_runs("suite01_runs", bad_df, errs, warns)
+    assert len(deduped) == 1
+    assert any("non-positive n_simulated" in e for e in errs)
+    assert any("non-finite or negative VT" in e for e in errs)
+    assert any("disagree" in e for e in errs)
+    assert any("implausible survey durations" in e for e in errs)
+    assert any("share a random seed" in w for w in warns)
+    assert any("dropped 1 older duplicate" in w for w in warns)
+
+    # Missing required columns & suite02_fiducial count != 1 & --allow-shrink
+    _, req_errs, _ = collect.validate_tables({
+        "suite01_runs": pd.DataFrame({"model": ["M"]}),
+        "suite02_fiducial": pd.DataFrame([
+            {"model": "M", "overall_efficiency": 0.1, "effective_vt_gpc3_yr": 0.1},
+            {"model": "M", "overall_efficiency": 0.1, "effective_vt_gpc3_yr": 0.1},
+        ]),
+    })
+    assert any("missing columns" in e for e in req_errs)
+    assert any("expected exactly one fiducial row" in e for e in req_errs)
+
+    res = _results(tmp_path, n_runs=2)
+    out = tmp_path / "snaps"
+    assert collect.main(["--results-dir", str(res), "--out-dir", str(out)]) == 0
+    for f in (res / "01_large_scale_rate_limits" / "Bu2026Fixed").glob("*.json"):
+        if "task_1" in f.name:
+            f.unlink()
+    assert collect.main(["--results-dir", str(res), "--out-dir", str(out), "--force", "--allow-shrink"]) == 0

@@ -77,7 +77,8 @@ def process_file(path: Path) -> List[Dict[str, Any]]:
     meta_path = Path(f"{path}.metadata.json")
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     model = meta.get("model", extract_model_from_path(str(path)))
-    rate_summaries = content.get("rate_summaries", []) if isinstance(content, dict) else (content if isinstance(content, list) else [])
+    is_dict = isinstance(content, dict)
+    rate_summaries = content.get("rate_summaries", []) if is_dict else (content if isinstance(content, list) else [])
 
     rows: List[Dict[str, Any]] = []
     for rs in rate_summaries:
@@ -89,7 +90,7 @@ def process_file(path: Path) -> List[Dict[str, Any]]:
         r95 = -math.log(0.05) / eff_vt
         r99 = -math.log(0.01) / eff_vt
         r95_scaled = r95 * (duration / ANDREONI_DURATION_YRS)
-        n_det = int(rs.get("n_detected", content.get("n_detected", 0)))
+        n_det = int(rs.get("n_detected", content.get("n_detected", 0) if is_dict else 0))
 
         proj_map = {
             "Bu2026Fixed": ANDREONI_FIXED_95 * (ANDREONI_DURATION_YRS / duration),
@@ -99,7 +100,7 @@ def process_file(path: Path) -> List[Dict[str, Any]]:
             "file": str(path),
             "model": model,
             "transient_type": rs.get("transient_type", "Kilonova"),
-            "n_simulated": rs.get("n_simulated", content.get("n_simulated", 1_000_000)),
+            "n_simulated": rs.get("n_simulated", content.get("n_simulated", 1_000_000) if is_dict else 1_000_000),
             "n_detected": n_det,
             "overall_efficiency": rs.get("overall_efficiency", 0.0),
             "survey_duration_years": duration,

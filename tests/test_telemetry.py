@@ -335,10 +335,14 @@ class TestClassification(unittest.TestCase):
             "kn_crit_cand": "02", "kn_crit_filter": "02", "kn_crit_audit": "02",
             "kn_prior_vs_at2017gfo": "03", "kn_andreoni_comp": "04", "kn_sample_convergence": "05",
             "kn_inclination_study": "06", "kn_gw170817_fixed_ensemble": "07", "kn_agg_suite07": "07",
+            "kn_s08_matched": "08", "kn_matched_ensemble": "08",
+            "kn_suite09_run": "09", "kn_imposter_frontier": "09",
         }
         for name, sid in cases.items():
             jc = self.check(name, "numbered", sid)
             self.assertTrue(jc.group.startswith(f"Suite {sid}: "))
+        self.assertEqual(classify_job("kn_s08_matched", when=self.AFTER).suite_label, "Matched Ensembles")
+        self.assertEqual(classify_job("kn_imposter_frontier", when=self.AFTER).suite_label, "Imposter Contamination")
 
     def test_inconsistent_suite_labels_normalize(self):
         for raw in ("Suite 05", "Suite 05: Sample Convergence", "suite 5", "SUITE 05:"):
@@ -348,9 +352,9 @@ class TestClassification(unittest.TestCase):
         self.assertEqual(a.group, b.group)
 
     def test_new_suite_is_picked_up(self):
-        jc = self.check("kn_new_thing", "numbered", "08", suite="Suite 08: Brand New Study")
-        self.assertEqual(jc.group, "Suite 08: Brand New Study")
-        jc = self.check("kn_other_thing", "numbered", "09", log_folder="logs/09_cool_new_suite")
+        jc = self.check("kn_new_thing", "numbered", "10", suite="Suite 10: Brand New Study")
+        self.assertEqual(jc.group, "Suite 10: Brand New Study")
+        jc = self.check("kn_other_thing", "numbered", "11", log_folder="logs/11_cool_new_suite")
         self.assertEqual(jc.suite_label, "Cool New Suite")
         self.check("kn_agg_suite12", "numbered", "12")
         jc = self.check("kn_unknown_future_job", "numbered", None)
@@ -661,8 +665,10 @@ class TestRegistryFrameAndAccounting(unittest.TestCase):
         self.assertAlmostEqual(s.loc["numbered", "wasted_frac"],
                                (s.loc["numbered", "slack_core_h"] + s.loc["numbered", "failed_core_h"])
                                / s.loc["numbered", "billed_core_h"])
-        # empty input does not crash
-        self.assertTrue(usage_summary(b.iloc[0:0], "group").empty)
+        # empty input does not crash and preserves full schema
+        empty_u = usage_summary(b.iloc[0:0], "category")
+        self.assertTrue(empty_u.empty)
+        self.assertEqual(list(empty_u.columns), list(s.reset_index().columns))
 
     def test_rightsizing_and_usage_window(self):
         from telemetry.accounting import (add_billing_columns, prior_usage_at, rightsizing_table,

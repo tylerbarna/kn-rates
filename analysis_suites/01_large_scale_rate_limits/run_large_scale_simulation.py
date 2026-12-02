@@ -31,6 +31,12 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from knrates.ensembles import resolve_survey_sim_min_rise_rate
+
 from survey_sim import (
     DetectionCriteria,
     FixedBu2026KilonovaPopulation,
@@ -40,7 +46,6 @@ from survey_sim import (
     SurveyStore,
     load_ztf_survey,
 )
-from survey_sim.fiesta_model import FiestaKNModel
 from survey_sim.serialization import save_result
 
 
@@ -129,6 +134,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--min-detections-primary", type=int, default=1, help="Minimum detections at primary SNR.")
     parser.add_argument("--max-timespan-days", type=float, default=14.0, help="Maximum detection span in days.")
     parser.add_argument("--min-time-separation-hours", type=float, default=3.0, help="Minimum separation between first and last detections.")
+    parser.add_argument("--min-rise-rate", type=float, default=0.0, help="Minimum rise rate in mag/day (<=0 normalized to 99.0 when fast-transient cut is active).")
     parser.add_argument("--min-fade-rate", type=float, default=0.3, help="Minimum decline rate in mag/day.")
     parser.add_argument("--min-galactic-lat", type=float, default=15.0, help="Minimum absolute galactic latitude in deg.")
     parser.add_argument(
@@ -257,26 +263,37 @@ def build_population(
 def build_lightcurve_model(model_name: str):
     """Instantiate the lightcurve generator for the specified model family."""
     if model_name in {"Bu2026Fixed", "Bu2026Vary"}:
+        from survey_sim.fiesta_model import FiestaKNModel
+
         return FiestaKNModel(survey="ztf")
     if model_name == "Metzger":
         return MetzgerKNModel()
     raise ValueError(f"Unknown model: {model_name}")
 
 
+def detection_criteria_dict(args: argparse.Namespace) -> Dict[str, Any]:
+    """Build normalized detection criteria dict (pure-fade ``min_rise_rate=99.0`` when fast cut active)."""
+    eff_min_rise = resolve_survey_sim_min_rise_rate(
+        getattr(args, "min_rise_rate", 0.0),
+        require_fast_transient=args.require_fast_transient,
+    )
+    return {
+        "snr_threshold": args.snr_threshold,
+        "snr_threshold_secondary": args.snr_threshold_secondary,
+        "min_detections": args.min_detections,
+        "min_detections_primary": args.min_detections_primary,
+        "max_timespan_days": args.max_timespan_days,
+        "min_time_separation_hours": args.min_time_separation_hours,
+        "min_rise_rate": eff_min_rise,
+        "min_fade_rate": args.min_fade_rate,
+        "min_galactic_lat": args.min_galactic_lat,
+        "require_fast_transient": args.require_fast_transient,
+    }
+
+
 def create_detection_criteria(args: argparse.Namespace) -> DetectionCriteria:
     """Create DetectionCriteria object from parsed CLI arguments."""
-    return DetectionCriteria(
-        snr_threshold=args.snr_threshold,
-        snr_threshold_secondary=args.snr_threshold_secondary,
-        min_detections=args.min_detections,
-        min_detections_primary=args.min_detections_primary,
-        max_timespan_days=args.max_timespan_days,
-        min_time_separation_hours=args.min_time_separation_hours,
-        require_fast_transient=args.require_fast_transient,
-        min_rise_rate=0.0,
-        min_fade_rate=args.min_fade_rate,
-        min_galactic_lat=args.min_galactic_lat,
-    )
+    return DetectionCriteria(**detection_criteria_dict(args))
 
 
 def run_single_simulation(
@@ -329,17 +346,7 @@ def run_single_simulation(
         "z_max": args.z_max,
         "randomize_params": args.randomize_params,
         "elapsed_seconds": elapsed,
-        "detection_criteria": {
-            "snr_threshold": args.snr_threshold,
-            "snr_threshold_secondary": args.snr_threshold_secondary,
-            "min_detections": args.min_detections,
-            "min_detections_primary": args.min_detections_primary,
-            "max_timespan_days": args.max_timespan_days,
-            "min_time_separation_hours": args.min_time_separation_hours,
-            "min_fade_rate": args.min_fade_rate,
-            "min_galactic_lat": args.min_galactic_lat,
-            "require_fast_transient": args.require_fast_transient,
-        },
+        "detection_criteria": detection_criteria_dict(args),
     }
     Path(f"{fname}.metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 

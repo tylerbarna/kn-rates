@@ -38,6 +38,17 @@ def test_band_wls_rates_shift_symmetry_and_linear_recovery():
         assert abs(fade1 - fade2) < 1e-10
         assert abs(rise1 - rise2) < 1e-10
 
+        # Pure-rising linear curve + common magnitude-zeropoint shift invariance
+        alpha_rise = float(rng.uniform(0.05, 1.5))
+        mags_rise = 20.5 - alpha_rise * (t_grid - t_grid[0])
+        pts_rise = [(float(t), float(s), float(m), "g") for t, s, m in zip(t_grid, snrs, mags_rise)]
+        pts_rise_zp = [(float(t), float(s), float(m + 1.35), "r") for t, s, m in zip(t_grid, snrs, mags_rise)]
+        fr1, rr1 = KC.band_wls_rates(pts_rise)
+        fr2, rr2 = KC.band_wls_rates(pts_rise_zp)
+        assert fr1 == 0.0
+        assert abs(rr1 - alpha_rise) < 1e-6
+        assert abs(rr1 - rr2) < 1e-10
+
 
 def test_criteria_post_qualifying_monotonicity():
     rng = np.random.default_rng(8888)
@@ -62,6 +73,12 @@ def test_criteria_post_qualifying_monotonicity():
         for cfg_t in tighter:
             if KC.passes(pts, cfg_t):
                 assert base_ok
+        # Pure-fade (99.0) <= rise=0.0 <= rise=0.5 OR monotonicity
+        cfg_r0 = {**KC.SUITE02_FIDUCIAL, "min_rise_rate": 0.0}
+        cfg_r05 = {**KC.SUITE02_FIDUCIAL, "min_rise_rate": 0.5}
+        if base_ok:
+            assert KC.passes(pts, cfg_r0)
+            assert KC.passes(pts, cfg_r05)
 
 
 def test_lightcurve_color_metrics_invariances_and_exact_slope():
@@ -96,14 +113,21 @@ def test_pareto_optimal_mask_soundness_and_completeness():
         n = int(rng.integers(5, 60))
         comp = rng.uniform(0.0, 1.5, size=n)
         pur = rng.uniform(0.0, 1.0, size=n)
+        # Inject non-finite entries into some rows and verify they are always rejected
+        if n >= 6:
+            comp[0] = np.nan
+            pur[1] = np.inf
         mask = IMP.pareto_optimal_mask(comp, pur)
         assert mask.any()
+        assert not mask[0] if n >= 6 else True
+        assert not mask[1] if n >= 6 else True
         opt_idx = np.where(mask)[0]
-        sub_idx = np.where(~mask)[0]
+        finite_mask = np.isfinite(comp) & np.isfinite(pur)
+        sub_idx = np.where((~mask) & finite_mask)[0]
 
-        # Soundness: no Pareto-optimal point is strictly dominated by another point
+        # Soundness: no Pareto-optimal point is strictly dominated by another finite point
         for i in opt_idx:
-            dom = (comp >= comp[i] - 1e-9) & (pur >= pur[i] - 1e-9) & ((comp > comp[i] + 1e-9) | (pur > pur[i] + 1e-9))
+            dom = finite_mask & (comp >= comp[i] - 1e-9) & (pur >= pur[i] - 1e-9) & ((comp > comp[i] + 1e-9) | (pur > pur[i] + 1e-9))
             dom[i] = False
             assert not np.any(dom)
 

@@ -47,10 +47,13 @@ def lightcurve_color_metrics(
         snr = snr_from_mag_err(ef)
         if snr < snr_min - 1e-4:
             continue
-        bs = str(b)[-1]
-        if bs == "g":
+        bs = str(b).strip()
+        if not bs:
+            continue
+        band_ch = bs[-1]
+        if band_ch == "g":
             g_pts.append((tf, mf, ef))
-        elif bs == "r":
+        elif band_ch == "r":
             r_pts.append((tf, mf, ef))
 
     if not g_pts or not r_pts:
@@ -141,6 +144,8 @@ def evaluate_contamination_table(
         df["color_gate"] = "none"
 
     sig_rows = df[df["transient_class"] == signal_model].copy()
+    if sig_rows.empty:
+        return pd.DataFrame()
     fid_mask = (sig_rows["regime"] == "Fiducial") & (sig_rows["color_gate"] == "none")
     vt_fid = float(sig_rows.loc[fid_mask, "vt_gpc3_yr"].iloc[0]) if fid_mask.any() else float(sig_rows["vt_gpc3_yr"].max())
 
@@ -219,13 +224,14 @@ def pareto_optimal_mask(completeness: np.ndarray, purity: np.ndarray, tol: float
     """True for points not strictly dominated in ``(completeness, purity)`` (both maximized)."""
     c = np.asarray(completeness, dtype=float)
     p = np.asarray(purity, dtype=float)
+    finite = np.isfinite(c) & np.isfinite(p)
     n = len(c)
     keep = np.ones(n, dtype=bool)
     for i in range(n):
-        if not (math.isfinite(c[i]) and math.isfinite(p[i])):
+        if not finite[i]:
             keep[i] = False
             continue
-        dominated = ((c >= c[i] - tol) & (p >= p[i] - tol)) & ((c > c[i] + tol) | (p > p[i] + tol))
+        dominated = finite & ((c >= c[i] - tol) & (p >= p[i] - tol)) & ((c > c[i] + tol) | (p > p[i] + tol))
         dominated[i] = False
         if np.any(dominated):
             keep[i] = False

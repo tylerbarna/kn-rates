@@ -14,33 +14,17 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.stats import cumfreq
 
-from survey_sim import (
-    Bu2026KilonovaPopulation,
-    DetectionCriteria,
-    FixedBu2026KilonovaPopulation,
-    FixedMetzgerKilonovaPopulation,
-    MetzgerKNModel,
-    SimulationPipeline,
-    SurveyStore,
-    load_ztf_survey,
-)
-from survey_sim.fiesta_model import FiestaKNModel
-from survey_sim.serialization import load_result, save_result
-
-# from fiesta.surrogates import download_recommended_surrogates
-# try:
-#     download_recommended_surrogates()
-# except Exception as e:
-#     print(f"Warning: Could not download recommended surrogates:\n{e}")
-#     pass
+from knrates.ensembles import resolve_survey_sim_min_rise_rate
 
 DEFAULT_OUTPUT_BASE = "results/ztf_10_sim_result"
 DEFAULT_N_TRANSIENTS = 1_000_000
 DEFAULT_N_RUNS = 10
 DEFAULT_N_PROCESSES = DEFAULT_N_RUNS
 
+_WORKER_SURVEY = None
 
-def parse_args():
+
+def parse_args(argv=None):
     """Parse command-line arguments for the ZTF kilonova simulation.
 
     Returns:
@@ -113,21 +97,7 @@ def parse_args():
         help="Do not require the lightcurve to pass the fast-transient rate test.",
     )
     parser.set_defaults(require_fast_transient=True)
-    return parser.parse_args()
-
-
-args = parse_args()
-output_base = Path(args.output_base)
-output_base.parent.mkdir(parents=True, exist_ok=True)
-vary_rate = args.vary_rate
-randomize_params = args.randomize_params
-debug_cadence = args.debug_cadence
-model = args.model
-
-if debug_cadence:
-    print("Debug cadence enabled: forcing perfect 0.05-day cadence at RA=0, Dec=0.")
-    os.environ["DEBUG_CADENCE"] = "0.05"
-    os.environ["DEBUG_MAG"] = "30.0"
+    return parser.parse_args(argv)
 
 
 def _parameter_bounds_for_model(model_name: str):
@@ -192,16 +162,8 @@ def _randomize_population_kwargs(model_name: str, rate: float, rng=None):
     return kwargs
 
 
-survey = load_ztf_survey(nside=64)
-
-print(f"  Observations: {survey.n_observations}")
-print(f"  MJD range: {survey.mjd_range}")
-print(f"  Duration: {survey.duration_years:.2f} years")
-print(f"  Bands: {survey.bands}")
-
-
 def _build_population(
-    model_name: str, rate: float, randomize_params: bool = False, **kwargs
+    model_name: str, rate: float, randomize_params: bool = False, debug_cadence: bool = False, **kwargs
 ):
     """Construct a kilonova population object configured with model settings.
 
@@ -210,6 +172,7 @@ def _build_population(
         rate (float): Volumetric rate for transient generation.
         randomize_params (bool, optional): Whether to randomly sample parameters
             from bounds. Defaults to False.
+        debug_cadence (bool, optional): Whether debug cadence mode is active.
         **kwargs: Additional parameters overriding the default configuration.
 
     Returns:
@@ -219,6 +182,8 @@ def _build_population(
     Raises:
         ValueError: If `model_name` is unrecognized.
     """
+    from survey_sim import FixedBu2026KilonovaPopulation, FixedMetzgerKilonovaPopulation
+
     if model_name == "Bu2026Fixed":
         population_kwargs = dict(
             log10_mej_dyn=-1.7,
@@ -286,8 +251,12 @@ def _build_model(model_name: str):
         ValueError: If "model_name" is unsupported.
     """
     if model_name in {"Bu2026Fixed", "Bu2026Vary"}:
+        from survey_sim.fiesta_model import FiestaKNModel
+
         return FiestaKNModel(survey="ztf")
     if model_name == "Metzger":
+        from survey_sim import MetzgerKNModel
+
         return MetzgerKNModel()
     raise ValueError(f"Unsupported model: {model_name}")
 
@@ -298,6 +267,8 @@ def _make_detection_criteria(**overrides):
     Returns:
         DetectionCriteria: Configured detection settings object.
     """
+    from survey_sim import DetectionCriteria
+
     values = dict(
         snr_threshold=5.0,
         snr_threshold_secondary=3.0,
@@ -311,58 +282,91 @@ def _make_detection_criteria(**overrides):
         min_galactic_lat=15.0,
     )
     values.update({key: value for key, value in overrides.items() if value is not None})
+    values["min_rise_rate"] = resolve_survey_sim_min_rise_rate(
+        values["min_rise_rate"],
+        require_fast_transient=bool(values["require_fast_transient"]),
+    )
     return DetectionCriteria(**values)
 
 
-def _detection_criteria_config(**overrides):
-    config = {
-        "snr_threshold": args.snr_threshold,
-        "snr_threshold_secondary": args.snr_threshold_secondary,
-        "min_detections": args.min_detections,
-        "min_detections_primary": args.min_detections_primary,
-        "max_timespan_days": args.max_timespan_days,
-        "min_time_separation_hours": args.min_time_separation_hours,
-        "min_rise_rate": args.min_rise_rate,
-        "min_fade_rate": args.min_fade_rate,
-        "require_fast_transient": args.require_fast_transient,
-        "min_galactic_lat": args.min_galactic_lat,
-    }
+def _detection_criteria_config(args=None, **overrides):
+    if args is None:
+        config = {
+            "snr_threshold": 5.0,
+            "snr_threshold_secondary": 3.0,
+            "min_detections": 2,
+            "min_detections_primary": 1,
+            "max_timespan_days": 14.0,
+            "min_time_separation_hours": 3.0,
+            "min_rise_rate": 0.0,
+            "min_fade_rate": 0.3,
+            "require_fast_transient": True,
+            "min_galactic_lat": 15.0,
+        }
+    else:
+        config = {
+            "snr_threshold": args.snr_threshold,
+            "snr_threshold_secondary": args.snr_threshold_secondary,
+            "min_detections": args.min_detections,
+            "min_detections_primary": args.min_detections_primary,
+            "max_timespan_days": args.max_timespan_days,
+            "min_time_separation_hours": args.min_time_separation_hours,
+            "min_rise_rate": getattr(args, "min_rise_rate", 0.0),
+            "min_fade_rate": args.min_fade_rate,
+            "require_fast_transient": args.require_fast_transient,
+            "min_galactic_lat": args.min_galactic_lat,
+        }
     config.update({key: value for key, value in overrides.items() if value is not None})
+    config["min_rise_rate"] = resolve_survey_sim_min_rise_rate(
+        config["min_rise_rate"],
+        require_fast_transient=bool(config["require_fast_transient"]),
+    )
     return config
 
 
-# Run pipeline in parallel
-n_sims = args.n_runs
-n_processes = args.n_processes
-N = args.n_transients
-print(
-    f"\nRunning pipeline {n_sims} times across {n_processes} threads with {N} transients each (fixed incl=0.45 rad, tuned ejecta)..."
-)
-if randomize_params:
-    print("  Parameter randomization: enabled")
-
-
-def _run_instance(idx: int, seed=None):
+def _run_instance(idx: int, seed=None, args=None, survey=None):
     """Execute a single instance of the simulation pipeline and serialize results.
 
     Args:
         idx (int): The index identifier of the current run.
         seed (int | None, optional): Random seed to ensure reproducibility.
             If None, a seed is generated dynamically. Defaults to None.
+        args (argparse.Namespace | None, optional): CLI configuration namespace.
+        survey (SurveyStore | None, optional): Preloaded ZTF survey store.
 
     Returns:
         dict[str, Any]: A dictionary containing run metadata and calculated rate
             summaries.
     """
+    global _WORKER_SURVEY
+    from survey_sim import SimulationPipeline, load_ztf_survey
+    from survey_sim.serialization import save_result
+
+    if args is None:
+        args = parse_args([])
+    if survey is None:
+        if _WORKER_SURVEY is None:
+            _WORKER_SURVEY = load_ztf_survey(nside=64)
+        survey = _WORKER_SURVEY
+
+    output_base = Path(args.output_base)
+    output_base.parent.mkdir(parents=True, exist_ok=True)
+    vary_rate = args.vary_rate
+    randomize_params = args.randomize_params
+    debug_cadence = args.debug_cadence
+    model_name = args.model
+    n_transients = args.n_transients
+
     rate = 1000.0 if not vary_rate else np.random.uniform(100.0, 2000.0)
     pop_kwargs = {}
     if debug_cadence:
         pop_kwargs["fixed_coord"] = (0.0, 0.0)
     pop = _build_population(
-        model, rate, randomize_params=randomize_params, **pop_kwargs
+        model_name, rate, randomize_params=randomize_params, debug_cadence=debug_cadence, **pop_kwargs
     )
-    det = _make_detection_criteria(**_detection_criteria_config())
-    model_instance = _build_model(model)
+    crit_cfg = _detection_criteria_config(args)
+    det = _make_detection_criteria(**crit_cfg)
+    model_instance = _build_model(model_name)
 
     # Ensure seed isn't set to be the same for all processes when running in parallel, but allow for a fixed seed when running single-threaded for reproducibility.
     if seed is None:
@@ -376,7 +380,7 @@ def _run_instance(idx: int, seed=None):
         populations=[pop],
         models={"Kilonova": model_instance},
         detection=det,
-        n_transients=N,
+        n_transients=n_transients,
         seed=seed,
     )
     run_start = time.perf_counter()
@@ -388,11 +392,11 @@ def _run_instance(idx: int, seed=None):
     Path(f"{fname}.metadata.json").write_text(
         json.dumps(
             {
-                "model": model,
-                "n_transients": N,
+                "model": model_name,
+                "n_transients": n_transients,
                 "run_index": idx,
                 "seed": seed,
-                "detection_criteria": _detection_criteria_config(),
+                "detection_criteria": crit_cfg,
                 "pipeline_time_window_days": 100.0,
             },
             indent=2,
@@ -442,14 +446,38 @@ def _format_elapsed(seconds: float) -> str:
     return f"{remaining_seconds:.1f}s"
 
 
-if __name__ == "__main__":
+def main(argv=None):
     from multiprocessing import get_context
+    from survey_sim import load_ztf_survey
+
+    args = parse_args(argv)
+    output_base = Path(args.output_base)
+    output_base.parent.mkdir(parents=True, exist_ok=True)
+    if args.debug_cadence:
+        print("Debug cadence enabled: forcing perfect 0.05-day cadence at RA=0, Dec=0.")
+        os.environ["DEBUG_CADENCE"] = "0.05"
+        os.environ["DEBUG_MAG"] = "30.0"
+
+    survey = load_ztf_survey(nside=64)
+    print(f"  Observations: {survey.n_observations}")
+    print(f"  MJD range: {survey.mjd_range}")
+    print(f"  Duration: {survey.duration_years:.2f} years")
+    print(f"  Bands: {survey.bands}")
+
+    n_sims = args.n_runs
+    n_processes = args.n_processes
+    n_transients = args.n_transients
+    print(
+        f"\nRunning pipeline {n_sims} times across {n_processes} threads with {n_transients} transients each (fixed incl=0.45 rad, tuned ejecta)..."
+    )
+    if args.randomize_params:
+        print("  Parameter randomization: enabled")
 
     ctx = get_context("spawn")
     batch_start = time.perf_counter()
 
     with ctx.Pool(processes=n_processes) as pool:
-        results = pool.map(_run_instance, list(range(n_sims)))
+        results = pool.starmap(_run_instance, [(idx, args.seed, args, None) for idx in range(n_sims)])
     batch_elapsed = time.perf_counter() - batch_start
 
     # Print aggregated summaries
@@ -467,6 +495,10 @@ if __name__ == "__main__":
             )
 
     print(f"\nTotal batch runtime: {_format_elapsed(batch_elapsed)}")
+
+
+if __name__ == "__main__":
+    main()
 
 # upper_limits = [rs.upper_limit(percentile).rate_upper for percentile in np.linspace(0, 1, 100)]
 # # print(upper_limits)

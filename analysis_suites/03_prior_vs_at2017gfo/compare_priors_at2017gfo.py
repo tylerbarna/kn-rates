@@ -22,12 +22,19 @@ Key Scientific Questions Addressed:
 import argparse
 import json
 import math
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List
 
 import numpy as np
 import pandas as pd
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from knrates.ensembles import resolve_survey_sim_min_rise_rate
 
 from survey_sim import (
     DetectionCriteria,
@@ -189,7 +196,10 @@ def main():
             max_timespan_days=crit_cfg["max_timespan_days"],
             min_time_separation_hours=crit_cfg["min_time_separation_hours"],
             require_fast_transient=crit_cfg["require_fast_transient"],
-            min_rise_rate=0.0,
+            min_rise_rate=resolve_survey_sim_min_rise_rate(
+                crit_cfg.get("min_rise_rate", 0.0),
+                require_fast_transient=crit_cfg["require_fast_transient"],
+            ),
             min_fade_rate=crit_cfg["min_fade_rate"],
             min_galactic_lat=crit_cfg["min_galactic_lat"],
         )

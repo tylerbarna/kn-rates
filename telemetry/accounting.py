@@ -119,8 +119,10 @@ def usage_summary(billed: pd.DataFrame, by: Union[str, Sequence[str]] = "group")
     by = [by] if isinstance(by, str) else list(by)
     cols = ["alloc_core_h", "mem_equiv_core_h", "billed_core_h", "useful_core_h",
             "slack_core_h", "failed_core_h", "idle_cpu_core_h", "idle_mem_gb_h"]
+    derived_cols = ["mem_dominated_core_h", "slack_frac", "failed_frac", "wasted_frac",
+                    "mem_dominated_frac", "share_of_total"]
     if billed.empty:
-        return pd.DataFrame(columns=by + ["jobs", "unproductive_jobs"] + cols)
+        return pd.DataFrame(columns=by + ["jobs", "unproductive_jobs"] + cols + derived_cols)
     g = billed.groupby(by, dropna=False, sort=False)
     out = g[cols].sum(min_count=1)
     out.insert(0, "jobs", g.size())

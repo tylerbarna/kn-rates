@@ -19,16 +19,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import io
 import json
+import math
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 import zipfile
 
+import numpy as np
 import pandas as pd
 
 from . import analysis as A
 from . import plotting as P
 from .snapshot import REPO_ROOT, Snapshot, load_snapshot
+from .stats import _is_bool_like, validate_eps_pipe, validate_eps_pipe_err
+
+FORBIDDEN_COLUMNS = frozenset({
+    "forcediffimflux", "forcediffimfluxunc", "psfflux", "psffluxerr",
+    "magpsf", "sigmapsf", "candid", "prv_candidates", "fp_hists",
+})
 
 
 def load_search_snapshot(which: Optional[Union[str, Path]] = "auto") -> Optional[Snapshot]:
@@ -62,12 +70,137 @@ def load_search_snapshot(which: Optional[Union[str, Path]] = "auto") -> Optional
 
     tables: Dict[str, pd.DataFrame] = {}
     with zipfile.ZipFile(path) as zf:
+        if zf.testzip() is not None:
+            raise RuntimeError(f"search snapshot zip integrity check failed: {path}")
         manifest = json.loads(zf.read("manifest.json"))
         for name in zf.namelist():
             if name.endswith(".csv"):
                 data = zf.read(name)
-                tables[name[:-4]] = pd.read_csv(io.BytesIO(data), low_memory=False) if data.strip() else pd.DataFrame()
+                tname = name[:-4]
+                df = (
+                    pd.read_csv(io.BytesIO(data), dtype={"run_id": str}, low_memory=False)
+                    if data.strip()
+                    else pd.DataFrame()
+                )
+                bad = [c for c in df.columns if str(c).strip().lower() in FORBIDDEN_COLUMNS]
+                if bad:
+                    raise ValueError(f"search snapshot table {tname!r} contains forbidden private columns: {bad}")
+                tables[tname] = df
     return Snapshot(tables=tables, manifest=manifest, path=path)
+
+
+def _coerce_nonneg_int(val: Any, label: str) -> int:
+    if _is_bool_like(val):
+        raise ValueError(f"{label} must be a non-negative integer, got bool {val!r}")
+    if isinstance(val, (int, np.integer)):
+        iv = int(val)
+        if iv < 0:
+            raise ValueError(f"{label} must be >= 0, got {val!r}")
+        return iv
+    try:
+        fv = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a non-negative integer, got {val!r}") from exc
+    if not math.isfinite(fv) or fv < 0 or not fv.is_integer():
+        raise ValueError(f"{label} must be a non-negative integer, got {val!r}")
+    return int(fv)
+
+
+def _select_named_row(df: pd.DataFrame, table_name: str, name: Optional[str]) -> pd.Series:
+    if name is not None:
+        if "name" not in df.columns:
+            raise ValueError(f"{table_name} has no 'name' column to match {name!r}")
+        sub = df[df["name"].astype(str) == str(name)]
+        if sub.empty:
+            avail = df["name"].astype(str).tolist()
+            raise ValueError(f"No row named {name!r} in {table_name}; available: {avail}")
+        if len(sub) > 1:
+            raise ValueError(f"Multiple rows named {name!r} in {table_name}")
+        return sub.iloc[0]
+    if len(df) > 1:
+        avail = df["name"].astype(str).tolist() if "name" in df.columns else list(range(len(df)))
+        raise ValueError(f"Multiple rows in {table_name} ({avail}); pass name=... explicitly")
+    return df.iloc[0]
+
+
+def extract_search_efficiency(search_snap: Optional[Snapshot], name: Optional[str] = None) -> Dict[str, Any]:
+    """Extract ``(eps_pipe, eps_pipe_err, n_obs)`` from a ``knsearch`` snapshot.
+
+    Search order for efficiency:
+      1. ``synthesis_efficiency`` table (canonical ``knsearch.collect`` output);
+      2. ``efficiency`` table fallback;
+      3. ``manifest["efficiency"]`` dict fallback.
+
+    Search order for Stage E observed count ``n_obs``:
+      1. ``synthesis_stage_e`` table;
+      2. ``stage_e`` table fallback;
+      3. ``manifest["stage_e"]`` dict fallback.
+
+    Returns backward-compatible defaults ``eps_pipe=1.0, eps_pipe_err=0.0, n_obs=0, present=False``
+    when the snapshot or efficiency entries are absent.
+    """
+    if search_snap is None:
+        return {"eps_pipe": 1.0, "eps_pipe_err": 0.0, "n_obs": 0, "present": False, "name": None}
+
+    eps_pipe = 1.0
+    eps_pipe_err = 0.0
+    eff_present = False
+    resolved_name: Optional[str] = None
+
+    eff_df = None
+    for tname in ("synthesis_efficiency", "efficiency"):
+        if tname in search_snap and len(search_snap[tname]) > 0:
+            eff_df = search_snap[tname]
+            eff_table_name = tname
+            break
+
+    if eff_df is not None:
+        row = _select_named_row(eff_df, eff_table_name, name)
+        if "eps_pipe" not in row.index or pd.isna(row["eps_pipe"]):
+            raise ValueError(f"{eff_table_name} row is missing 'eps_pipe'")
+        eps_pipe = validate_eps_pipe(row["eps_pipe"])
+        raw_err = row.get("eps_pipe_err", 0.0)
+        if raw_err is None or pd.isna(raw_err):
+            eps_pipe_err = 0.0
+        else:
+            eps_pipe_err = validate_eps_pipe_err(raw_err)
+        eff_present = True
+        if "name" in row.index and pd.notna(row["name"]):
+            resolved_name = str(row["name"])
+    elif isinstance(search_snap.manifest.get("efficiency"), dict) and "eps_pipe" in search_snap.manifest["efficiency"]:
+        m_eff = search_snap.manifest["efficiency"]
+        eps_pipe = validate_eps_pipe(m_eff["eps_pipe"])
+        raw_err = m_eff.get("eps_pipe_err", 0.0)
+        if raw_err is not None:
+            eps_pipe_err = validate_eps_pipe_err(raw_err)
+        eff_present = True
+        resolved_name = str(m_eff["name"]) if m_eff.get("name") is not None else name
+
+    n_obs = 0
+    se_present = False
+    se_df = None
+    for tname in ("synthesis_stage_e", "stage_e"):
+        if tname in search_snap and len(search_snap[tname]) > 0:
+            se_df = search_snap[tname]
+            se_table_name = tname
+            break
+
+    if se_df is not None:
+        row_se = _select_named_row(se_df, se_table_name, name)
+        if "n_obs" in row_se.index and pd.notna(row_se["n_obs"]):
+            n_obs = _coerce_nonneg_int(row_se["n_obs"], "n_obs")
+            se_present = True
+    elif isinstance(search_snap.manifest.get("stage_e"), dict) and "n_obs" in search_snap.manifest["stage_e"]:
+        n_obs = _coerce_nonneg_int(search_snap.manifest["stage_e"]["n_obs"], "n_obs")
+        se_present = True
+
+    return {
+        "eps_pipe": float(eps_pipe),
+        "eps_pipe_err": float(eps_pipe_err),
+        "n_obs": int(n_obs),
+        "present": bool(eff_present or se_present),
+        "name": resolved_name,
+    }
 
 
 @dataclass
@@ -77,11 +210,15 @@ class Context:
     tm: pd.DataFrame            # recovered injections per explosion month
     zh: pd.DataFrame            # recovered injections per redshift bin
     src: pd.DataFrame           # recovered sources (inclination, distance, light-curve sampling)
-    lim: pd.DataFrame           # pooled limits, one row per model (indexed by model)
+    lim: pd.DataFrame           # pooled ideal limits, one row per model (indexed by model)
     models: List[str]
     search_snap: Optional[Snapshot] = None
     save_figures: bool = False
     fig_dir: Path = field(default_factory=lambda: REPO_ROOT / "figures")
+    eps_pipe: float = 1.0
+    eps_pipe_err: float = 0.0
+    n_obs: int = 0
+    lim_obs: Optional[pd.DataFrame] = None
 
     def save(self, fig, name: str) -> None:
         if self.save_figures:
@@ -118,11 +255,22 @@ def setup(snapshot: str = "latest", *, search_snapshot: Optional[Union[str, Path
     runs = _cat(snap, "runs", include_suite07)
     models = [m for m in P.MODEL_STYLE if m in set(runs.get("model", []))]
     s_snap = load_search_snapshot(search_snapshot)
+    eff = extract_search_efficiency(s_snap)
+    lim_ideal = A.headline_limits(runs, models).set_index("model")
+    lim_obs = A.headline_limits(
+        runs,
+        models,
+        eps_pipe=eff["eps_pipe"],
+        eps_pipe_err=eff["eps_pipe_err"],
+        n_obs=eff["n_obs"],
+    ).set_index("model")
     ctx = Context(snap=snap, runs=runs, tm=_cat(snap, "texp_month", include_suite07),
                   zh=_cat(snap, "z_hist", include_suite07), src=_cat(snap, "sources", include_suite07),
-                  lim=A.headline_limits(runs, models).set_index("model"), models=models,
+                  lim=lim_ideal, models=models,
                   search_snap=s_snap, save_figures=save_figures,
-                  fig_dir=REPO_ROOT / (fig_dir or "figures"))
+                  fig_dir=REPO_ROOT / (fig_dir or "figures"),
+                  eps_pipe=eff["eps_pipe"], eps_pipe_err=eff["eps_pipe_err"], n_obs=eff["n_obs"],
+                  lim_obs=lim_obs)
     if not quiet:
         print(snap.label)
         if s_snap is not None:

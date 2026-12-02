@@ -52,17 +52,11 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from survey_sim import (
-    DetectionCriteria,
-    FixedBu2026KilonovaPopulation,
-    FixedMetzgerKilonovaPopulation,
-    MetzgerKNModel,
-    SimulationPipeline,
-    SurveyStore,
-    load_ztf_survey,
-)
-from survey_sim.fiesta_model import FiestaKNModel
-from survey_sim.serialization import save_result
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from knrates.ensembles import resolve_survey_sim_min_rise_rate
 
 
 # Canonical parameters pinned to GW170817 literature constraints
@@ -234,6 +228,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--min-detections-primary", type=int, default=1, help="Minimum detections at primary SNR.")
     parser.add_argument("--max-timespan-days", type=float, default=14.0, help="Maximum detection span in days.")
     parser.add_argument("--min-time-separation-hours", type=float, default=3.0, help="Minimum separation between first and last detections.")
+    parser.add_argument("--min-rise-rate", type=float, default=0.0, help="Minimum rise rate in mag/day (<=0 normalized to 99.0 when fast-transient cut is active).")
     parser.add_argument("--min-fade-rate", type=float, default=0.3, help="Minimum decline rate in mag/day.")
     parser.add_argument("--min-galactic-lat", type=float, default=15.0, help="Minimum absolute galactic latitude in deg.")
     parser.add_argument(
@@ -253,6 +248,8 @@ def build_gw170817_population(
     **overrides: Any,
 ):
     """Instantiate the population generator with pinned GW170817 parameters."""
+    from survey_sim import FixedBu2026KilonovaPopulation, FixedMetzgerKilonovaPopulation
+
     cfg = dict(GW170817_PARAMETERS[canonical_model])
     family = cfg.pop("model_family")
     cfg.pop("description", None)
@@ -274,37 +271,55 @@ def build_gw170817_lightcurve_model(canonical_model: str):
     """Instantiate the lightcurve generator for the specified model family."""
     family = GW170817_PARAMETERS[canonical_model]["model_family"]
     if family == "Bu2026":
+        from survey_sim.fiesta_model import FiestaKNModel
+
         return FiestaKNModel(survey="ztf")
     elif family == "Metzger":
+        from survey_sim import MetzgerKNModel
+
         return MetzgerKNModel()
     else:
         raise ValueError(f"Unknown model family: {family}")
 
 
-def create_detection_criteria(args: argparse.Namespace) -> DetectionCriteria:
-    """Build the standardized ZTF observational detection criteria."""
-    return DetectionCriteria(
-        snr_threshold=args.snr_threshold,
-        snr_threshold_secondary=args.snr_threshold_secondary,
-        min_detections=args.min_detections,
-        min_detections_primary=args.min_detections_primary,
-        max_timespan_days=args.max_timespan_days,
-        min_time_separation_hours=args.min_time_separation_hours,
+def detection_criteria_dict(args: argparse.Namespace) -> Dict[str, Any]:
+    """Build normalized detection criteria dict (pure-fade ``min_rise_rate=99.0`` when fast cut active)."""
+    eff_min_rise = resolve_survey_sim_min_rise_rate(
+        getattr(args, "min_rise_rate", 0.0),
         require_fast_transient=args.require_fast_transient,
-        min_rise_rate=0.0,
-        min_fade_rate=args.min_fade_rate,
-        min_galactic_lat=args.min_galactic_lat,
     )
+    return {
+        "snr_threshold": args.snr_threshold,
+        "snr_threshold_secondary": args.snr_threshold_secondary,
+        "min_detections": args.min_detections,
+        "min_detections_primary": args.min_detections_primary,
+        "max_timespan_days": args.max_timespan_days,
+        "min_time_separation_hours": args.min_time_separation_hours,
+        "min_rise_rate": eff_min_rise,
+        "min_fade_rate": args.min_fade_rate,
+        "min_galactic_lat": args.min_galactic_lat,
+        "require_fast_transient": args.require_fast_transient,
+    }
+
+
+def create_detection_criteria(args: argparse.Namespace):
+    """Build the standardized ZTF observational detection criteria."""
+    from survey_sim import DetectionCriteria
+
+    return DetectionCriteria(**detection_criteria_dict(args))
 
 
 def run_single_realization(
     run_idx: int,
     args: argparse.Namespace,
     canonical_model: str,
-    survey: SurveyStore,
+    survey: Any,
     seed: int,
 ) -> Dict[str, Any]:
     """Execute a single Monte Carlo realization and serialize outputs."""
+    from survey_sim import SimulationPipeline
+    from survey_sim.serialization import save_result
+
     out_dir = Path(args.output_dir) / canonical_model
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -346,17 +361,7 @@ def run_single_realization(
         "z_max": args.z_max,
         "rate": args.rate,
         "elapsed_seconds": elapsed,
-        "detection_criteria": {
-            "snr_threshold": args.snr_threshold,
-            "snr_threshold_secondary": args.snr_threshold_secondary,
-            "min_detections": args.min_detections,
-            "min_detections_primary": args.min_detections_primary,
-            "max_timespan_days": args.max_timespan_days,
-            "min_time_separation_hours": args.min_time_separation_hours,
-            "min_fade_rate": args.min_fade_rate,
-            "min_galactic_lat": args.min_galactic_lat,
-            "require_fast_transient": args.require_fast_transient,
-        },
+        "detection_criteria": detection_criteria_dict(args),
     }
     Path(f"{fname}.metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
@@ -389,6 +394,8 @@ def run_single_realization(
 
 
 def main():
+    from survey_sim import load_ztf_survey
+
     args = parse_args()
     canonical_model = canonicalize_model_name(args.model)
 

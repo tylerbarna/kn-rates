@@ -27,5 +27,7 @@ dev = [
 include = ["knrates*", "telemetry*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 norecursedirs = ["defunct", ".git", "__pycache__", "results", "logs"]
+markers = ["jax: tests requiring jax and FiestaKNModel"]

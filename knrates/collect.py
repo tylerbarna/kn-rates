@@ -68,6 +68,28 @@ SNAPSHOT_DIR = REPO_ROOT / "snapshots"
 LATEST_NAME = "knrates_results_latest.zip"
 STAMP_FMT = "%Y%m%dT%H%M%SZ"
 
+FORBIDDEN_COLUMNS = frozenset({
+    "forcediffimflux", "forcediffimfluxunc", "psfflux", "psffluxerr",
+    "magpsf", "sigmapsf", "candid", "prv_candidates", "fp_hists",
+})
+
+
+class PrivacyViolationError(ValueError):
+    """Raised when a snapshot table contains raw per-epoch photometry or alert IDs."""
+
+
+def enforce_public_privacy(tables: Dict[str, pd.DataFrame]) -> None:
+    """Raise :class:`PrivacyViolationError` if any table contains raw epoch photometry or alert IDs."""
+    violations = [
+        f"{tname}: forbidden private/epoch column(s) {bad}"
+        for tname, df in sorted(tables.items())
+        if df is not None
+        for bad in ([c for c in df.columns if str(c).strip().lower() in FORBIDDEN_COLUMNS],)
+        if bad
+    ]
+    if violations:
+        raise PrivacyViolationError("Refusing to pack non-public columns into snapshot: " + "; ".join(violations))
+
 # Detection-criteria keys used throughout the project
 CRITERIA_KEYS = [
     "snr_threshold", "snr_threshold_secondary", "min_detections", "min_detections_primary",
@@ -421,7 +443,7 @@ def _suite02_tables(df: pd.DataFrame, model: str) -> Dict[str, pd.DataFrame]:
             if k in free:
                 continue
             col = frame[k]
-            m &= (col == v) if isinstance(v, bool) else np.isclose(col.astype(float), float(v))
+            m &= (col == v) if isinstance(v, (bool, np.bool_)) else np.isclose(col.astype(float), float(v))
         return frame[m]
 
     keep = CRITERIA_KEYS + ["overall_efficiency", "overall_efficiency_std", "effective_vt_gpc3_yr",
@@ -447,7 +469,7 @@ def _suite02_tables(df: pd.DataFrame, model: str) -> Dict[str, pd.DataFrame]:
         cfg = dict(fid, **over)
         m = np.ones(len(df), dtype=bool)
         for k, v in cfg.items():
-            m &= (df[k] == v) if isinstance(v, bool) else np.isclose(df[k].astype(float), float(v))
+            m &= (df[k] == v) if isinstance(v, (bool, np.bool_)) else np.isclose(df[k].astype(float), float(v))
         row = df[m][keep]
         if len(row) == 1:
             named.append(row.assign(model=model, regime=label))
@@ -572,8 +594,9 @@ def _check_runs(name: str, df: pd.DataFrame, errors: List[str], warnings: List[s
             g = g[g["n_detected"] >= 100]
             if len(g) >= 2:
                 k = g["vt_gpc3_yr"] / g["efficiency"]
-                spread = (k.max() - k.min()) / k.median()
-                if spread > 0.15:
+                med = float(k.median())
+                spread = (k.max() - k.min()) / med if (np.isfinite(med) and med > 0) else np.nan
+                if np.isfinite(spread) and spread > 0.15:
                     warnings.append(f"{name}: VT/efficiency for {m} varies by {spread:.1%} at z_max={zm} "
                                     f"(check normalisation)")
     if "seed" in df and df["seed"].notna().any():
@@ -593,6 +616,10 @@ def _check_runs(name: str, df: pd.DataFrame, errors: List[str], warnings: List[s
 def validate_tables(tables: Dict[str, pd.DataFrame], previous=None) -> Tuple[Dict[str, pd.DataFrame], List[str], List[str]]:
     errors: List[str] = []
     warnings: List[str] = []
+    try:
+        enforce_public_privacy(tables)
+    except PrivacyViolationError as exc:
+        errors.append(str(exc))
     for name, cols in REQUIRED_COLUMNS.items():
         if name in tables:
             missing = [c for c in cols if c not in tables[name].columns]

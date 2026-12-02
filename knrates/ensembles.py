@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from .criteria import FIDUCIAL_CRITERIA
-from .stats import rate_upper_limit
+from .stats import _is_bool_like, poisson_factor, rate_upper_limit, validate_eps_pipe
 
 #: Disables survey-sim's rise-OR-fade branch (min_rise_rate=0.0 bug) without modifying survey-sim.
 FADE_ONLY_MIN_RISE_RATE: float = 99.0
@@ -41,6 +41,63 @@ MATCHED_FIDUCIAL_CRITERIA: Dict[str, Any] = {
     **FIDUCIAL_CRITERIA,
     "min_rise_rate": FADE_ONLY_MIN_RISE_RATE,
 }
+
+
+def resolve_survey_sim_min_rise_rate(
+    min_rise_rate: float = 0.0,
+    require_fast_transient: bool = True,
+    *,
+    pure_fade_sentinel: float = FADE_ONLY_MIN_RISE_RATE,
+) -> float:
+    """Normalize ``min_rise_rate`` for frozen ``survey_sim.DetectionCriteria``.
+
+    In ``survey_sim``, ``require_fast_transient=True`` with ``min_rise_rate=0.0`` enables an OR
+    rise branch that accepts non-fading rising transients. Returning ``99.0`` when
+    ``require_fast_transient and min_rise_rate <= 0.0`` enforces pure-fade parity with
+    ``knsearch.criteria`` / ``knrates.criteria``.
+    """
+    if _is_bool_like(min_rise_rate):
+        raise ValueError(f"min_rise_rate must be a finite float, got bool {min_rise_rate!r}")
+    if _is_bool_like(pure_fade_sentinel):
+        raise ValueError(f"pure_fade_sentinel must be a finite float, got bool {pure_fade_sentinel!r}")
+    val = float(min_rise_rate)
+    if not math.isfinite(val):
+        raise ValueError(f"min_rise_rate must be finite, got {min_rise_rate!r}")
+    sentinel_val = float(pure_fade_sentinel)
+    if not math.isfinite(sentinel_val):
+        raise ValueError(f"pure_fade_sentinel must be finite, got {pure_fade_sentinel!r}")
+    if require_fast_transient and val <= 0.0:
+        return sentinel_val
+    return val
+
+
+def survey_sim_detection_criteria_kwargs(
+    cfg: Optional[Dict[str, Any]] = None,
+    *,
+    fade_only: bool = True,
+    **overrides: Any,
+) -> Dict[str, Any]:
+    """Build normalized kwargs for ``survey_sim.DetectionCriteria``."""
+    values: Dict[str, Any] = dict(MATCHED_FIDUCIAL_CRITERIA if fade_only else FIDUCIAL_CRITERIA)
+    values.setdefault("require_fast_transient", True)
+    if cfg:
+        values.update({k: v for k, v in cfg.items() if v is not None})
+    values.update({k: v for k, v in overrides.items() if v is not None})
+    req_fast = bool(values.get("require_fast_transient", True))
+    if fade_only:
+        values["min_rise_rate"] = resolve_survey_sim_min_rise_rate(
+            values.get("min_rise_rate", 0.0),
+            require_fast_transient=req_fast,
+        )
+    else:
+        raw_rise = values.get("min_rise_rate", 0.0)
+        if _is_bool_like(raw_rise):
+            raise ValueError(f"min_rise_rate must be a finite float, got bool {raw_rise!r}")
+        rise_val = float(raw_rise)
+        if not math.isfinite(rise_val):
+            raise ValueError(f"min_rise_rate must be finite, got {raw_rise!r}")
+        values["min_rise_rate"] = rise_val
+    return values
 
 #: Validated neural-surrogate training domain for FiestaKNModel / Bu2026 POSSIS grid.
 #: Lower mass bounds avoid the unphysical 10^-4 M_sun sub-luminous tail (docs/review_2026-11.md).
@@ -313,14 +370,24 @@ def summarize_ensemble_tiers(
     injection-weighted mean estimates the prior/posterior-marginalized ``<VT>`` while ``vt_p16..vt_p84``
     and ``r95_p16..r95_p84`` quantify the astrophysical/epistemic spread across draws.
     """
-    if not (0.0 < epsilon_pipe <= 1.0):
-        raise ValueError(f"epsilon_pipe must lie in (0, 1], got {epsilon_pipe}")
+    eps = validate_eps_pipe(epsilon_pipe)
+    poisson_factor(0.95, n_obs)
+    n_obs_int = int(n_obs)
+    canon_cols = [
+        by, "n_runs", "n_simulated", "n_detected", "epsilon_pipe",
+        "vt_marginal_gpc3_yr", "vt_marginal_se",
+        "vt_p16_gpc3_yr", "vt_p50_gpc3_yr", "vt_p84_gpc3_yr",
+        "r90_marginal", "r95_marginal", "r99_marginal",
+        "r95_p16", "r95_p50", "r95_p84",
+    ]
+    if runs_df.empty:
+        return pd.DataFrame(columns=canon_cols)
 
     rows = []
     for label, g in runs_df.groupby(by, sort=False):
         w = g["n_simulated"].to_numpy(float)
         vt_raw = g["vt_gpc3_yr"].to_numpy(float)
-        vt_eff_draws = epsilon_pipe * vt_raw
+        vt_eff_draws = eps * vt_raw
         n_sim = float(w.sum())
         n_det = int(g["n_detected"].sum())
         k_runs = len(g)
@@ -334,21 +401,21 @@ def summarize_ensemble_tiers(
             vt_se = float(vt_marg / math.sqrt(n_det)) if n_det > 0 else np.nan
 
         p16, p50, p84 = (float(x) for x in np.percentile(vt_eff_draws, [16.0, 50.0, 84.0]))
-        r90_marg = float(rate_upper_limit(vt_marg, 0.90, n_obs=n_obs)) if vt_marg > 0 else np.nan
-        r95_marg = float(rate_upper_limit(vt_marg, 0.95, n_obs=n_obs)) if vt_marg > 0 else np.nan
-        r99_marg = float(rate_upper_limit(vt_marg, 0.99, n_obs=n_obs)) if vt_marg > 0 else np.nan
+        r90_marg = float(rate_upper_limit(vt_marg, 0.90, n_obs=n_obs_int)) if vt_marg > 0 else np.nan
+        r95_marg = float(rate_upper_limit(vt_marg, 0.95, n_obs=n_obs_int)) if vt_marg > 0 else np.nan
+        r99_marg = float(rate_upper_limit(vt_marg, 0.99, n_obs=n_obs_int)) if vt_marg > 0 else np.nan
 
         # Lower VT corresponds to higher R95 upper limit, so quantiles invert monotonically
-        r95_p16 = float(rate_upper_limit(p84, 0.95, n_obs=n_obs)) if p84 > 0 else np.nan
-        r95_p50 = float(rate_upper_limit(p50, 0.95, n_obs=n_obs)) if p50 > 0 else np.nan
-        r95_p84 = float(rate_upper_limit(p16, 0.95, n_obs=n_obs)) if p16 > 0 else np.nan
+        r95_p16 = float(rate_upper_limit(p84, 0.95, n_obs=n_obs_int)) if p84 > 0 else np.nan
+        r95_p50 = float(rate_upper_limit(p50, 0.95, n_obs=n_obs_int)) if p50 > 0 else np.nan
+        r95_p84 = float(rate_upper_limit(p16, 0.95, n_obs=n_obs_int)) if p16 > 0 else np.nan
 
         rows.append({
             by: label,
             "n_runs": k_runs,
             "n_simulated": int(n_sim),
             "n_detected": n_det,
-            "epsilon_pipe": float(epsilon_pipe),
+            "epsilon_pipe": float(eps),
             "vt_marginal_gpc3_yr": vt_marg,
             "vt_marginal_se": vt_se,
             "vt_p16_gpc3_yr": p16,
@@ -361,4 +428,4 @@ def summarize_ensemble_tiers(
             "r95_p50": r95_p50,
             "r95_p84": r95_p84,
         })
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=canon_cols)

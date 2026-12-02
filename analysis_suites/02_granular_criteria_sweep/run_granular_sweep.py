@@ -52,7 +52,6 @@ try:
         SurveyStore,
         load_ztf_survey,
     )
-    from survey_sim.fiesta_model import FiestaKNModel
     from survey_sim.serialization import load_result, save_result
 except ImportError:
     DetectionCriteria = None
@@ -62,9 +61,13 @@ except ImportError:
     SimulationPipeline = None
     SurveyStore = None
     load_ztf_survey = None
-    FiestaKNModel = None
     load_result = None
     save_result = None
+
+try:
+    from survey_sim.fiesta_model import FiestaKNModel
+except ImportError:
+    FiestaKNModel = None
 
 
 # Expanded parameter search bounds across all 10 detection criteria

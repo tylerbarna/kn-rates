@@ -104,7 +104,7 @@ def test_inv_norm_cdf_matches_erf_in_tails_and_center():
     np.testing.assert_allclose(recovered, probs, rtol=1e-8, atol=1e-11)
 
 
-def test_summarize_ensemble_tiers_marginal_and_quantiles():
+def test_summarize_ensemble_tiers_marginal_and_quantiles(tmp_path: Path):
     vt_vals = np.linspace(0.002, 0.006, 21)
     df = pd.DataFrame({
         "model": ["AT2017gfo_Posterior_Isotropic"] * len(vt_vals),
@@ -133,15 +133,91 @@ def test_summarize_ensemble_tiers_marginal_and_quantiles():
     assert sw["vt_marginal_gpc3_yr"] == pytest.approx(expected_vt, rel=1e-9)
     assert sw["r95_marginal"] == pytest.approx(poisson_factor(0.95, n_obs=2) / expected_vt, rel=1e-6)
 
-    # Error guards on invalid inputs
+    # Error guards on invalid inputs + boundary/edge coverage (including np.bool_ and 0-d object ndarray)
+    for bad_eps in (
+        0.0, -0.1, 1.2, float("nan"), float("inf"),
+        True, False, np.bool_(True), np.bool_(False),
+        np.array(True, dtype=object), np.array(False, dtype=object),
+    ):
+        with pytest.raises(ValueError):
+            summarize_ensemble_tiers(df, epsilon_pipe=bad_eps)
     with pytest.raises(ValueError):
-        summarize_ensemble_tiers(df, epsilon_pipe=0.0)
-    with pytest.raises(ValueError):
-        summarize_ensemble_tiers(df, epsilon_pipe=1.2)
+        summarize_ensemble_tiers(df, epsilon_pipe=1.0, n_obs=-1)
+    for bad_n in (True, False, np.bool_(True), np.bool_(False), np.array(True, dtype=object)):
+        with pytest.raises(ValueError):
+            summarize_ensemble_tiers(df, epsilon_pipe=1.0, n_obs=bad_n)
     with pytest.raises(ValueError):
         draw_tier_parameters("UnknownTier")
     with pytest.raises(ValueError):
         draw_tier_parameters("Bu2026_Polar", task_index=5, n_tasks=5)
+    with pytest.raises(ValueError):
+        latin_hypercube_unit(0, 3, seed=1)
+    with pytest.raises(ValueError):
+        latin_hypercube_unit(3, 0, seed=1)
+
+    # Boundary epsilon_pipe=1.0, single-run SE fallback, n_detected=0, and empty DataFrame
+    summ_one = summarize_ensemble_tiers(df.iloc[:1], epsilon_pipe=1.0, n_obs=0).iloc[0]
+    assert summ_one["vt_marginal_gpc3_yr"] == pytest.approx(df.iloc[0]["vt_gpc3_yr"])
+    assert summ_one["vt_marginal_se"] == pytest.approx(df.iloc[0]["vt_gpc3_yr"] / math.sqrt(df.iloc[0]["n_detected"]))
+
+    df_zero = pd.DataFrame({"model": ["T0"], "n_simulated": [0], "n_detected": [0], "vt_gpc3_yr": [0.0]})
+    sz = summarize_ensemble_tiers(df_zero, epsilon_pipe=1.0).iloc[0]
+    assert math.isnan(sz["vt_marginal_gpc3_yr"]) and math.isnan(sz["r95_marginal"])
+    assert summarize_ensemble_tiers(pd.DataFrame()).empty
+
+    # BNS_NR_Population obeys tighter NR bounds inside surrogate box
+    from knrates.ensembles import BNS_NR_PRIOR_BOUNDS, resolve_survey_sim_min_rise_rate, survey_sim_detection_criteria_kwargs
+    nr_draws = [draw_tier_parameters("BNS_NR_Population", task_index=i, n_tasks=15) for i in range(15)]
+    for d in nr_draws:
+        assert d["ye_dyn"] <= BNS_NR_PRIOR_BOUNDS["ye_dyn"][1] + 1e-12
+        assert d["ye_wind"] >= BNS_NR_PRIOR_BOUNDS["ye_wind"][0] - 1e-12
+
+    # resolve_survey_sim_min_rise_rate + survey_sim_detection_criteria_kwargs
+    assert resolve_survey_sim_min_rise_rate(0.0, True) == 99.0
+    assert resolve_survey_sim_min_rise_rate(-0.5, True) == 99.0
+    assert resolve_survey_sim_min_rise_rate(0.5, True) == 0.5
+    assert resolve_survey_sim_min_rise_rate(0.0, False) == 0.0
+    for bad_rise in (
+        True, False, np.bool_(True), np.bool_(False),
+        np.array(True, dtype=object), np.array(False, dtype=object),
+        float("nan"), float("inf"), -float("inf"),
+    ):
+        with pytest.raises(ValueError, match="min_rise_rate"):
+            resolve_survey_sim_min_rise_rate(bad_rise)
+        with pytest.raises(ValueError, match="min_rise_rate"):
+            survey_sim_detection_criteria_kwargs({"min_rise_rate": bad_rise}, fade_only=True)
+        with pytest.raises(ValueError, match="min_rise_rate"):
+            survey_sim_detection_criteria_kwargs({"min_rise_rate": bad_rise}, fade_only=False)
+    for bad_sentinel in (
+        True, False, np.bool_(True), np.bool_(False),
+        np.array(True, dtype=object), float("nan"), float("inf"), -float("inf"),
+    ):
+        with pytest.raises(ValueError, match="pure_fade_sentinel"):
+            resolve_survey_sim_min_rise_rate(0.0, True, pure_fade_sentinel=bad_sentinel)
+    kw = survey_sim_detection_criteria_kwargs({"min_rise_rate": 0.0, "require_fast_transient": True})
+    assert kw["min_rise_rate"] == 99.0
+
+    # JSON posterior chain formats + missing column error
+    json_list = tmp_path / "chain_list.json"
+    json_list.write_text(json.dumps([{k: -1.5 if "log10" in k else 0.25 for k in EJECTA_KEYS}]))
+    assert len(load_posterior_samples(json_list)) == 1
+    json_dict = tmp_path / "chain_dict.json"
+    json_dict.write_text(json.dumps({"samples": [{k: -1.5 if "log10" in k else 0.25 for k in EJECTA_KEYS}]}))
+    assert len(load_posterior_samples(json_dict)) == 1
+    bad_chain = tmp_path / "bad_chain.csv"
+    pd.DataFrame({"log10_mej_dyn": [-1.5]}).to_csv(bad_chain, index=False)
+    with pytest.raises(ValueError, match="missing required columns"):
+        load_posterior_samples(bad_chain)
+
+    # HDF5 prefix ztf_searched_YYYYMM.h5 and error cases
+    searched_dir = tmp_path / "searched_h5"
+    searched_dir.mkdir()
+    (searched_dir / "ztf_searched_201905.h5").write_bytes(b"stub")
+    assert [Path(p).name for p in resolve_local_boom_hdf5_paths(searched_dir)] == ["ztf_searched_201905.h5"]
+    with pytest.raises(FileNotFoundError):
+        resolve_local_boom_hdf5_paths(tmp_path / "does_not_exist")
+    with pytest.raises(FileNotFoundError):
+        resolve_local_boom_hdf5_paths(searched_dir, start="202501", end="202512")
 
 
 def test_collect_suite08_and_plotting_styles(tmp_path: Path):

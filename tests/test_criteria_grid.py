@@ -54,7 +54,7 @@ class TestGranularCriteriaGrid(unittest.TestCase):
             "min_galactic_lat",
             "require_fast_transient",
         }
-        for pt in grid[:50]:  # check sample
+        for pt in grid:
             self.assertEqual(set(pt.keys()), expected_keys)
 
     def test_physical_validity_filtering(self):
@@ -71,9 +71,29 @@ class TestGranularCriteriaGrid(unittest.TestCase):
         invalid_ndet = dict(valid_cfg, min_detections=2, min_detections_primary=3)
         self.assertFalse(is_physically_valid(invalid_ndet))
 
-        # Require fast transient False but non-zero fade rate
+        # Require fast transient False but non-zero fade or rise rate
         invalid_fade = dict(valid_cfg, require_fast_transient=False, min_fade_rate=0.3)
         self.assertFalse(is_physically_valid(invalid_fade))
+        invalid_rise = dict(valid_cfg, require_fast_transient=False, min_fade_rate=0.0, min_rise_rate=0.2)
+        self.assertFalse(is_physically_valid(invalid_rise))
+
+        # Rule #4: min_detections == 1 rejects min_time_separation_hours > 0.5 or non-zero rise/fade rates
+        self.assertTrue(is_physically_valid(dict(
+            valid_cfg, min_detections=1, min_detections_primary=1,
+            min_time_separation_hours=0.0, min_rise_rate=0.0, min_fade_rate=0.0,
+        )))
+        self.assertFalse(is_physically_valid(dict(
+            valid_cfg, min_detections=1, min_detections_primary=1,
+            min_time_separation_hours=1.0, min_rise_rate=0.0, min_fade_rate=0.0,
+        )))
+        self.assertFalse(is_physically_valid(dict(
+            valid_cfg, min_detections=1, min_detections_primary=1,
+            min_time_separation_hours=0.0, min_rise_rate=0.0, min_fade_rate=0.3,
+        )))
+        self.assertFalse(is_physically_valid(dict(
+            valid_cfg, min_detections=1, min_detections_primary=1,
+            min_time_separation_hours=0.0, min_rise_rate=0.5, min_fade_rate=0.0,
+        )))
 
     def test_msi_hpc_compliance_all_presets(self):
         """Ensure all presets chunk into <= 5,000 Slurm array tasks."""
@@ -155,6 +175,22 @@ class TestGranularCriteriaGrid(unittest.TestCase):
         for k, v in cfg.items():
             self.assertEqual(parsed[k], v, f"Mismatch for key {k}: expected {v}, got {parsed[k]}")
 
+        # Roundtrip with fast=0, rise=0, b=0
+        cfg_off = dict(cfg, require_fast_transient=False, min_rise_rate=0.0, min_fade_rate=0.0, min_galactic_lat=0.0)
+        parsed_off = parse_label_metadata(make_label(cfg_off))
+        for k, v in cfg_off.items():
+            self.assertEqual(parsed_off[k], v, f"Mismatch for key {k}: expected {v}, got {parsed_off[k]}")
+
+        # audit_granular_sweep CLI parse_args (regression check for missing import os)
+        import audit_granular_sweep as ags
+        old_argv = sys.argv
+        try:
+            sys.argv = ["audit_granular_sweep.py", "--output-csv", "out.csv"]
+            parsed_cli = ags.parse_args()
+            self.assertEqual(parsed_cli.output_csv, "out.csv")
+        finally:
+            sys.argv = old_argv
+
     def test_slurm_script_directives(self):
         """Verify fast candidate simulation script has safe array directives protecting FairShare."""
         script_path = Path(__file__).resolve().parents[1] / "scripts" / "02_run_fast_candidates_simulation.sh"
@@ -174,45 +210,80 @@ class TestGranularCriteriaGrid(unittest.TestCase):
         self.assertTrue(legacy_path.exists())
         self.assertIn("DEPRECATED", legacy_path.read_text())
 
-    def test_save_compact_summary_result(self):
-        """Verify compact summary saves lightweight JSON (<1 KB) with full rate summary."""
-        import tempfile
+    def test_save_compact_summary_and_full_result_roundtrip(self):
+        """Verify compact summary (<1 KB) and full SimulationResult non-detection stripping."""
         import json
+        import tempfile
+        from survey_sim.serialization import load_result
 
-        class MockRS:
-            transient_type = "Kilonova"
-            volumetric_rate = 1000.0
-            detections_per_year = 0.5
-            detections_total = 4.0
-            overall_efficiency = 0.0003
-            n_simulated = 100000
-            n_detected = 30
-            z_max = 0.15
-            survey_omega_sr = 2.1
-            survey_duration_years = 8.0
-            effective_vt_gpc3_yr = 4.2e-4
-
-        class MockResult:
-            n_simulated = 100000
-            n_detected = 30
-            rate_summaries = [MockRS()]
+        seed_payload = {
+            "type": "SimulationResult",
+            "n_simulated": 100000,
+            "n_detected": 1,
+            "rate_summaries": [{
+                "transient_type": "Kilonova",
+                "volumetric_rate": 1000.0,
+                "detections_per_year": 0.5,
+                "detections_total": 4.0,
+                "overall_efficiency": 1e-5,
+                "n_simulated": 100000,
+                "n_detected": 1,
+                "z_max": 0.15,
+                "survey_omega_sr": 2.1,
+                "survey_duration_years": 8.0,
+                "effective_vt_gpc3_yr": 4.2e-4,
+            }],
+            "detected_sources": [{
+                "z": 0.04,
+                "peak_abs_mag": -16.0,
+                "t_exp": 60000.0,
+                "transient_type": "Kilonova",
+                "true_params": {"inclination_em": 0.45},
+                "photometry_times": [60000.5, 60001.5],
+                "photometry_mags": [19.2, 20.1],
+                "photometry_errs": [0.1, 0.2],
+                "photometry_bands": ["g", "r"],
+                "non_detections_times": [59999.0, 59999.5],
+                "non_detections_depths": [20.5, 20.6],
+                "non_detections_bands": ["g", "r"],
+            }],
+        }
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            out_file = Path(tmpdir) / "sim_result_test.json"
+            d = Path(tmpdir)
+            raw_path = d / "seed_result.json"
+            raw_path.write_text(json.dumps(seed_payload))
+            real_result = load_result(raw_path)
+
+            out_compact = d / "sim_result_compact.json"
             save_sweep_result(
-                result=MockResult(),
-                filepath=out_file,
+                result=real_result,
+                filepath=out_compact,
                 compact_summary_only=True,
             )
-            self.assertTrue(out_file.exists())
-            sz = out_file.stat().st_size
+            self.assertTrue(out_compact.exists())
+            sz = out_compact.stat().st_size
             self.assertLess(sz, 1024, f"Compact JSON must be < 1 KB, got {sz} bytes")
 
-            data = json.loads(out_file.read_text())
+            data = json.loads(out_compact.read_text())
             self.assertEqual(data["n_simulated"], 100000)
-            self.assertEqual(data["n_detected"], 30)
-            self.assertEqual(len(data["rate_summaries"]), 1)
+            self.assertEqual(data["n_detected"], 1)
+            self.assertEqual(data["detected_sources"], [])
             self.assertEqual(data["rate_summaries"][0]["effective_vt_gpc3_yr"], 4.2e-4)
+
+            out_full = d / "sim_result_full.json"
+            save_sweep_result(
+                result=real_result,
+                filepath=out_full,
+                exclude_non_detections=True,
+                compact_summary_only=False,
+            )
+            full_data = json.loads(out_full.read_text())
+            self.assertEqual(len(full_data["detected_sources"]), 1)
+            src = full_data["detected_sources"][0]
+            self.assertEqual(src["non_detections_times"], [])
+            self.assertEqual(src["non_detections_depths"], [])
+            self.assertEqual(src["non_detections_bands"], [])
 
 
 class TestFastCriteriaFilterAndCandidates(unittest.TestCase):
@@ -263,6 +334,7 @@ class TestFastCriteriaFilterAndCandidates(unittest.TestCase):
             "times": np.array([100.0, 100.2, 101.0]),
             "snrs": np.array([6.5, 4.0, 3.5]),
             "mags": np.array([20.0, 20.1, 21.0]),
+            "bands": ["g", "g", "g"],
             "abs_gal_lat": 18.0,
             "n_pts": 3,
         }
@@ -374,6 +446,31 @@ class TestFastCriteriaFilterAndCandidates(unittest.TestCase):
             counts = evaluate_grid_chunk_counts(cfgs, pool).tolist()
             self.assertEqual(counts, [1, 2, 0, 2, 1, 0])
 
+            # Direct parity check against knrates.criteria.passes across extended edge cases
+            from knrates.criteria import passes as canonical_passes
+            extended_cfgs = cfgs + [
+                dict(base, min_detections=1, min_time_separation_hours=0.0, min_fade_rate=0.0, require_fast_transient=False),
+                dict(base, snr_threshold=6.0, snr_threshold_secondary=4.0, min_detections_primary=2),
+                dict(base, require_fast_transient=False, min_fade_rate=0.0, min_rise_rate=0.0),
+                dict(base, snr_threshold_secondary=2.0, min_detections=3),
+            ]
+            ext_counts = evaluate_grid_chunk_counts(extended_cfgs, pool).tolist()
+            for cfg_i, got_cnt in zip(extended_cfgs, ext_counts):
+                expected_cnt = 0
+                for src in sources:
+                    pts = [
+                        (float(t), 1.08574 / float(e), float(m), str(b))
+                        for t, e, m, b in zip(
+                            src["photometry_times"],
+                            src["photometry_errs"],
+                            src["photometry_mags"],
+                            src["photometry_bands"],
+                        )
+                    ]
+                    if canonical_passes(pts, cfg_i):
+                        expected_cnt += 1
+                self.assertEqual(got_cnt, expected_cnt, f"Parity mismatch for {cfg_i}")
+
             # Mismatched |b| on a position-less pool must raise ValueError instead of returning wrong counts
             with self.assertRaises(ValueError):
                 evaluate_grid_chunk_counts([dict(base, min_galactic_lat=20.0)], pool)
@@ -480,26 +577,48 @@ class TestFastCriteriaFilterAndCandidates(unittest.TestCase):
             self.assertEqual(found_none, [])
 
     def test_vectorized_ensemble_aggregation_and_merge(self):
-        """Verify build_model_metrics_df and merge_model_csvs compute accurate statistics without OOM."""
+        """Verify build_model_metrics_df, compute_criteria_ranking, and merge_model_csvs with real CandidatePool."""
+        import json
         import tempfile
         import numpy as np
-        from fast_criteria_filter import build_model_metrics_df, merge_model_csvs
+        from fast_criteria_filter import (
+            CandidatePool,
+            build_model_metrics_df,
+            compute_criteria_ranking,
+            evaluate_grid_chunk_counts,
+            merge_model_csvs,
+        )
 
         test_grid = [
-            {"snr_threshold": 5.0, "snr_threshold_secondary": 3.0, "min_detections": 2},
-            {"snr_threshold": 6.0, "snr_threshold_secondary": 4.0, "min_detections": 3},
+            dict(FIDUCIAL_CRITERIA, snr_threshold=5.0, snr_threshold_secondary=3.0, min_detections=2),
+            dict(FIDUCIAL_CRITERIA, snr_threshold=6.0, snr_threshold_secondary=4.0, min_detections=3),
         ]
-
-        class DummyPool:
-            def __init__(self, model_name):
-                self.model_name = model_name
-                self.n_simulated = 1000000
-                self.vt_total = 10.0
+        seed_payload = {
+            "type": "SimulationResult",
+            "n_simulated": 1_000_000,
+            "n_detected": 1,
+            "rate_summaries": [{
+                "n_simulated": 1_000_000,
+                "n_detected": 100,
+                "effective_vt_gpc3_yr": 0.001,
+            }],
+            "detected_sources": [{
+                "z": 0.04,
+                "t_exp": 60000.0,
+                "photometry_times": [60000.0, 60001.0],
+                "photometry_mags": [19.0, 19.5],
+                "photometry_errs": [0.1, 0.2],
+                "photometry_bands": ["r", "r"],
+            }],
+        }
+        seed_meta = {"loose_criteria": {"min_galactic_lat": 15.0}, "params": {"z_max": 0.15}}
 
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir)
-            # Create mock counts matrix for 5 samples across 2 grid points
-            # Sample counts: [10, 12, 14, 8, 16] -> mean = 12, std = 3.162
+            empty_m, empty_r = merge_model_csvs(out_dir)
+            self.assertIsNone(empty_m)
+            self.assertIsNone(empty_r)
+
             counts_matrix = np.array([
                 [10, 20],
                 [12, 22],
@@ -507,11 +626,18 @@ class TestFastCriteriaFilterAndCandidates(unittest.TestCase):
                 [8, 18],
                 [16, 26],
             ], dtype=np.int32)
+            vt_per_eff = np.array([10.0, 10.0, 10.0, 10.0, 10.0])
 
             for model in ["Bu2026Fixed", "Bu2026Vary", "Metzger"]:
-                pool = DummyPool(model)
+                cand_file = out_dir / f"candidates_{model}_sample_000.json"
+                cand_file.write_text(json.dumps(seed_payload))
+                Path(f"{cand_file}.metadata.json").write_text(json.dumps(seed_meta))
+                pool = CandidatePool(cand_file, model)
+                self.assertAlmostEqual(pool.vt_total, 10.0)
+                self.assertEqual(evaluate_grid_chunk_counts(test_grid, pool).tolist(), [1, 0])
+
                 cand_files = [out_dir / f"cand_{i}.json" for i in range(5)]
-                df = build_model_metrics_df(test_grid, counts_matrix, pool, cand_files)
+                df = build_model_metrics_df(test_grid, counts_matrix, pool, cand_files, vt_per_eff=vt_per_eff)
                 self.assertEqual(len(df), 2)
                 self.assertAlmostEqual(df["overall_efficiency_mean"].iloc[0], 12.0 / 1e6)
                 self.assertAlmostEqual(df["overall_efficiency_mean"].iloc[1], 22.0 / 1e6)
@@ -519,11 +645,18 @@ class TestFastCriteriaFilterAndCandidates(unittest.TestCase):
                 self.assertEqual(df["n_samples"].iloc[0], 5)
 
                 df.to_csv(out_dir / f"granular_sweep_metrics_{model}.csv", index=False)
+                rank_df = compute_criteria_ranking(df)
+                self.assertFalse(rank_df.empty)
+                self.assertIn("impact_rank", rank_df.columns)
+                rank_df["model"] = model
+                rank_df.to_csv(out_dir / f"criteria_sensitivity_ranking_{model}.csv", index=False)
 
-            merged_df, _ = merge_model_csvs(out_dir)
+            merged_df, merged_rank = merge_model_csvs(out_dir)
             self.assertIsNotNone(merged_df)
+            self.assertIsNotNone(merged_rank)
             self.assertEqual(len(merged_df), 6)  # 3 models x 2 points
             self.assertTrue((out_dir / "granular_sweep_metrics.csv").exists())
+            self.assertTrue((out_dir / "criteria_sensitivity_ranking.csv").exists())
 
 
 if __name__ == "__main__":

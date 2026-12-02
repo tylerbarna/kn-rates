@@ -65,6 +65,8 @@ SUITE_LABELS = {
     "05": "Sample Convergence",
     "06": "Inclination Effect",
     "07": "GW170817 Rate Limits",
+    "08": "Matched Ensembles",
+    "09": "Imposter Contamination",
 }
 
 ORCHESTRATION_GROUP = "Pipeline orchestration"
@@ -102,6 +104,8 @@ NUMBERED_NAME_PATTERNS: Sequence[Tuple[str, str]] = (
     (r"sample_convergence", "05"),
     (r"inclination", "06"),
     (r"gw170817", "07"),
+    (r"s08|matched_ensemble", "08"),
+    (r"suite09|imposter", "09"),
     (r"^kn_submit_all$|^submit_all_suites$|^kn_all_suites|^kn_sub_suites?$", ""),
 )
 

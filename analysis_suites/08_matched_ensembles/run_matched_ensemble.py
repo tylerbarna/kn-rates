@@ -36,6 +36,7 @@ from knrates.ensembles import (
     draw_tier_parameters,
     load_posterior_samples,
     resolve_local_boom_hdf5_paths,
+    resolve_survey_sim_min_rise_rate,
 )
 
 
@@ -127,6 +128,7 @@ def main(argv=None) -> int:
     survey, exposure_source, n_h5 = load_matched_survey(args)
     pop = FixedBu2026KilonovaPopulation(**pop_params)
     kn_model = FiestaKNModel(survey="ztf")
+    eff_min_rise_rate = resolve_survey_sim_min_rise_rate(args.min_rise_rate, require_fast_transient=True)
     det = DetectionCriteria(
         snr_threshold=args.snr_threshold,
         snr_threshold_secondary=args.snr_threshold_secondary,
@@ -135,7 +137,7 @@ def main(argv=None) -> int:
         max_timespan_days=args.max_timespan_days,
         min_time_separation_hours=args.min_time_separation_hours,
         require_fast_transient=True,
-        min_rise_rate=args.min_rise_rate,
+        min_rise_rate=eff_min_rise_rate,
         min_fade_rate=args.min_fade_rate,
         min_galactic_lat=args.min_galactic_lat,
     )
@@ -166,7 +168,7 @@ def main(argv=None) -> int:
         "min_detections_primary": args.min_detections_primary,
         "max_timespan_days": args.max_timespan_days,
         "min_time_separation_hours": args.min_time_separation_hours,
-        "min_rise_rate": args.min_rise_rate,
+        "min_rise_rate": eff_min_rise_rate,
         "min_fade_rate": args.min_fade_rate,
         "min_galactic_lat": args.min_galactic_lat,
         "require_fast_transient": True,

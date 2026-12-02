@@ -208,9 +208,10 @@ def savefig(fig, name: str, outdir: Optional[Path] = None, formats: Iterable[str
 
 def fmt_sig(x: float, sig: int = 3) -> str:
     """Format a number to ``sig`` significant figures without scientific notation for moderate values."""
-    if x == 0 or x != x:
+    from math import floor, isfinite, log10
+
+    if x == 0 or not isfinite(x):
         return str(x)
-    from math import floor, log10
 
     digits = sig - int(floor(log10(abs(x)))) - 1
     digits = max(digits, 0)
