@@ -219,11 +219,74 @@ class Context:
     eps_pipe_err: float = 0.0
     n_obs: int = 0
     lim_obs: Optional[pd.DataFrame] = None
+    snapshot_spec: Union[str, Path] = "latest"
+    style: str = "notebook"
+    labels: str = "working"
+    include_suite07: bool = False
+    include_metzger: bool = False
+    _metzger_ctx: Optional["Context"] = field(default=None, init=False, repr=False)
 
     def save(self, fig, name: str) -> None:
         if self.save_figures:
             for p in P.savefig(fig, name, self.fig_dir):
                 print("saved", Path(p).relative_to(REPO_ROOT))
+
+    def with_metzger(self) -> "Context":
+        """Return a sibling ``include_metzger=True`` context cached lazily for quiet overlay exports."""
+        if self.include_metzger:
+            return self
+        if self._metzger_ctx is None:
+            self._metzger_ctx = setup(
+                snapshot=self.snapshot_spec,
+                search_snapshot=None,
+                style=self.style,
+                labels=self.labels,
+                include_metzger=True,
+                include_suite07=self.include_suite07,
+                save_figures=False,
+                fig_dir=str(self.fig_dir / "with_metzger"),
+                quiet=True,
+            )
+            self._metzger_ctx.search_snap = self.search_snap
+            self._metzger_ctx.eps_pipe = self.eps_pipe
+            self._metzger_ctx.eps_pipe_err = self.eps_pipe_err
+            self._metzger_ctx.n_obs = self.n_obs
+            self._metzger_ctx.lim_obs = A.headline_limits(
+                self._metzger_ctx.runs,
+                self._metzger_ctx.models,
+                eps_pipe=self.eps_pipe,
+                eps_pipe_err=self.eps_pipe_err,
+                n_obs=self.n_obs,
+            ).set_index("model")
+        return self._metzger_ctx
+
+    def save_quiet_metzger(self, name: str, builder) -> None:
+        """Silently build and save a secondary ``with_metzger`` plot without stdout or inline display."""
+        if os.environ.get("KNRATES_SKIP_QUIET_METZGER") == "1":
+            return
+        import matplotlib.pyplot as plt
+
+        ctx_m = self.with_metzger()
+        was_interactive = plt.isinteractive()
+        plt.ioff()
+        old_mode = P.LABEL_MODE
+        old_disambig = P.DISAMBIGUATE
+        fig = None
+        try:
+            P.use_style(self.style)
+            P.set_label_mode(self.labels)
+            P.DISAMBIGUATE = self.include_suite07
+            out = builder(ctx_m)
+            fig = out[0] if isinstance(out, tuple) else out
+            if fig is not None:
+                P.savefig(fig, name, self.fig_dir / "with_metzger")
+        finally:
+            if fig is not None:
+                plt.close(fig)
+            P.set_label_mode(old_mode)
+            P.DISAMBIGUATE = old_disambig
+            if was_interactive:
+                plt.ion()
 
 
 def _cat(snap: Snapshot, name: str, with07: bool) -> pd.DataFrame:
@@ -270,7 +333,9 @@ def setup(snapshot: str = "latest", *, search_snapshot: Optional[Union[str, Path
                   search_snap=s_snap, save_figures=save_figures,
                   fig_dir=REPO_ROOT / (fig_dir or "figures"),
                   eps_pipe=eff["eps_pipe"], eps_pipe_err=eff["eps_pipe_err"], n_obs=eff["n_obs"],
-                  lim_obs=lim_obs)
+                  lim_obs=lim_obs,
+                  snapshot_spec=snapshot, style=style, labels=labels,
+                  include_suite07=include_suite07, include_metzger=include_metzger)
     if not quiet:
         print(snap.label)
         if s_snap is not None:

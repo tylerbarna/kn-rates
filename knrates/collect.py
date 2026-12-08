@@ -274,6 +274,12 @@ def collect_simulation_suite(ctx: Context, suite_id: str, subdir: str,
             "injected_rate": float(rs.get("volumetric_rate", meta.get("rate", np.nan))),
             "randomize_params": bool(meta.get("randomize_params", False)),
             "elapsed_seconds": meta.get("elapsed_seconds"),
+            "host_av_mean": meta.get("host_av_mean", params.get("host_av_mean", np.nan)),
+            "host_av_std": meta.get("host_av_std", params.get("host_av_std", np.nan)),
+            "host_av_max": meta.get("host_av_max", params.get("host_av_max", np.nan)),
+            "detected_host_av_mean": meta.get("detected_host_av_mean", np.nan),
+            "base_model": meta.get("base_model"),
+            "dust_tier": meta.get("dust_tier"),
             "params_json": json.dumps(params, sort_keys=True),
             "criteria_json": json.dumps(crit, sort_keys=True),
         }
@@ -319,7 +325,7 @@ def collect_simulation_suite(ctx: Context, suite_id: str, subdir: str,
 RETIRED_POPULATIONS = {"suite03_runs": {"BroadPrior_FixedView", "BroadPrior_Isotropic"}}
 
 # Bump a suite's version whenever its collector output changes, so cached tables are rebuilt.
-COLLECTOR_VERSIONS = {"suite01": 1, "suite07": 1, "suite08": 1, "suite03": 2, "suite02": 2, "models": 1}
+COLLECTOR_VERSIONS = {"suite01": 1, "suite07": 1, "suite08": 1, "suite03": 2, "suite02": 2, "suite10": 1, "models": 1}
 
 
 def _reuse_or_run(ctx: Context, name: str, patterns: Sequence[str],
@@ -376,6 +382,24 @@ def collect_suite08(ctx: Context) -> Dict[str, pd.DataFrame]:
         ),
         "suite08_",
     )
+
+
+@register("10_host_dust_systematics/*/*.json")
+def collect_suite10(ctx: Context) -> Dict[str, pd.DataFrame]:
+    """Suite 10: host-galaxy dust systematics across 4 A_V priors and Bu2026Fixed/Bu2026Vary."""
+
+    def build():
+        out = collect_simulation_suite(ctx, "10", "10_host_dust_systematics")
+        runs = out.get("runs")
+        if runs is not None and len(runs):
+            if "base_model" not in runs or runs["base_model"].isna().any():
+                parts = runs["model"].astype(str).str.split("__", n=1, expand=True)
+                runs["base_model"] = runs["base_model"].fillna(parts[0])
+                if parts.shape[1] > 1:
+                    runs["dust_tier"] = runs["dust_tier"].fillna(parts[1])
+        return out
+
+    return _reuse_or_run(ctx, "suite10", ["10_host_dust_systematics/*/*.json"], build, "suite10_")
 
 
 @register("03_prior_vs_at2017gfo/*")
@@ -556,6 +580,8 @@ REQUIRED_COLUMNS = {
                      "survey_duration_years", "z_max"],
     "suite08_runs": ["model", "task_id", "n_simulated", "n_detected", "efficiency", "vt_gpc3_yr",
                      "survey_duration_years", "z_max"],
+    "suite10_runs": ["model", "base_model", "dust_tier", "task_id", "n_simulated", "n_detected",
+                     "efficiency", "vt_gpc3_yr", "survey_duration_years", "z_max"],
     "suite03_runs": ["criteria_regime", "population_type", "n_simulated", "n_detected", "vt_gpc3_yr"],
     "suite02_fiducial": ["model", "overall_efficiency", "effective_vt_gpc3_yr"],
 }

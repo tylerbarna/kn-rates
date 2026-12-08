@@ -106,6 +106,7 @@ def summarize_suite_run_counts(old_snap: Snapshot, new_snap: Optional[Snapshot])
         ("suite08_runs", "Suite 08 (5-Tier Searched Matched)", 1000),
         ("suite03_runs", "Suite 03 (Priors vs AT2017gfo)", 27),
         ("suite02_candidate_runs", "Suite 02 (Candidate Pool Runs)", 303),
+        ("suite10_runs", "Suite 10 (Host Dust Systematics)", 160),
     ]
     rows = []
     for key, label, target_n in specs:
@@ -551,3 +552,30 @@ def compare_paper_macros(ctx: ComparisonContext) -> pd.DataFrame:
         rows.append({"paper": "Paper II", "macro": k, "old_value": vo, "new_value": vn or "pending", "pct_change": pct})
 
     return pd.DataFrame(rows)
+
+
+def compare_suite10_host_dust(new_snap: Optional[Snapshot]) -> pd.DataFrame:
+    """Summarize post-fix Suite 10 host-galaxy dust systematics when available."""
+    cols = [
+        "model",
+        "base_model",
+        "dust_tier",
+        "host_av_mean",
+        "host_av_std",
+        "host_av_max",
+        "n_runs",
+        "n_simulated",
+        "n_detected",
+        "vt_gpc3_yr",
+        "vt_err_empirical",
+        "r95",
+        "r95_err_mc",
+        "vt_ratio_vs_nodust",
+        "r95_inflation_pct",
+    ]
+    if new_snap is None:
+        return pd.DataFrame(columns=cols)
+    s10 = new_snap.get("suite10_runs")
+    if s10 is None or len(s10) == 0:
+        return pd.DataFrame(columns=cols)
+    return A.host_dust_sensitivity(s10)

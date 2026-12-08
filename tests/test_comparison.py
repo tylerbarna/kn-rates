@@ -156,3 +156,50 @@ def test_write_snapshot_handles_empty_table(tmp_path: Path):
     reloaded = CMP.load_snapshot(out)
     assert len(reloaded["suite01_runs"]) == 1
     assert reloaded["suite01_sources"].empty
+
+
+def test_compare_suite10_host_dust_and_run_counts():
+    import math
+
+    old_snap = {}
+    empty_df = CMP.compare_suite10_host_dust(None)
+    assert empty_df.empty
+    assert "r95_inflation_pct" in empty_df.columns
+
+    s10 = pd.DataFrame([
+        {
+            "model": "Bu2026Fixed_NoHostDust",
+            "base_model": "Bu2026Fixed",
+            "dust_tier": "NoHostDust",
+            "host_av_mean": 0.0,
+            "host_av_std": 0.0,
+            "host_av_max": 0.0,
+            "n_simulated": 100000,
+            "n_detected": 50,
+            "vt_gpc3_yr": 0.0080,
+            "r95": -math.log(0.05) / 0.0080,
+        },
+        {
+            "model": "Bu2026Fixed_sGRB_Fong2022",
+            "base_model": "Bu2026Fixed",
+            "dust_tier": "sGRB_Fong2022",
+            "host_av_mean": 0.25,
+            "host_av_std": 0.30,
+            "host_av_max": 2.0,
+            "n_simulated": 100000,
+            "n_detected": 40,
+            "vt_gpc3_yr": 0.0064,
+            "r95": -math.log(0.05) / 0.0064,
+        },
+    ])
+    new_snap = {"suite10_runs": s10}
+    counts = CMP.summarize_suite_run_counts(old_snap, new_snap)
+    s10_row = counts[counts["table_key"] == "suite10_runs"]
+    assert len(s10_row) == 1
+    assert int(s10_row.iloc[0]["new_runs"]) == 2
+
+    res = CMP.compare_suite10_host_dust(new_snap)
+    assert len(res) == 2
+    dusty = res[res["dust_tier"] == "sGRB_Fong2022"].iloc[0]
+    assert np.isclose(float(dusty["vt_ratio_vs_nodust"]), 0.8)
+    assert np.isclose(float(dusty["r95_inflation_pct"]), 25.0)
