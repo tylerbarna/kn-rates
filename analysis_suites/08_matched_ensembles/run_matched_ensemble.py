@@ -82,6 +82,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--min-rise-rate", type=float, default=FADE_ONLY_MIN_RISE_RATE,
                     help="Set to 99.0 to disable survey-sim's rise-OR-fade branch for pure fade-only selection.")
     ap.add_argument("--min-galactic-lat", type=float, default=15.0)
+    ap.add_argument("--host-av-mean", type=float, default=0.0, help="Mean host-galaxy A_V prior (default: 0.0).")
+    ap.add_argument("--host-av-std", type=float, default=0.0, help="Stddev of host-galaxy A_V prior.")
+    ap.add_argument("--host-av-max", type=float, default=0.0, help="Upper bound of host-galaxy A_V prior.")
     return ap.parse_args(argv)
 
 
@@ -124,6 +127,12 @@ def main(argv=None) -> int:
         z_max=args.z_max,
         posterior_samples=post_df,
     )
+
+    pop_params.update({
+        "host_av_mean": args.host_av_mean,
+        "host_av_std": args.host_av_std,
+        "host_av_max": args.host_av_max,
+    })
 
     survey, exposure_source, n_h5 = load_matched_survey(args)
     pop = FixedBu2026KilonovaPopulation(**pop_params)

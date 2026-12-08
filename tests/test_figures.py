@@ -214,3 +214,38 @@ def test_andreoni_window_is_23_months(ctx):
     win = A.vt_in_window(ctx.tm, ctx.runs, "Bu2026Fixed", *A.ANDREONI_WINDOW)
     assert win["n_months"] == 23
     assert cmp.loc["Bu2026Fixed", "r95_window"] == pytest.approx(win["r95"])
+
+
+def test_quiet_metzger_save_and_host_dust_figure(ctx, tmp_path, capsys):
+    # save_quiet_metzger must write PDF+PNG under fig_dir/with_metzger with zero stdout output
+    old_dir = ctx.fig_dir
+    try:
+        ctx.fig_dir = tmp_path
+        ctx.save_quiet_metzger("rate_limits", lambda cm: F.rate_limits(cm.lim, cm.models))
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert (tmp_path / "with_metzger" / "rate_limits.pdf").is_file()
+        assert (tmp_path / "with_metzger" / "rate_limits.png").is_file()
+    finally:
+        ctx.fig_dir = old_dir
+
+    # viewing_angle renders cleanly with Metzger included in lim
+    cm = ctx.with_metzger()
+    fig_va_m = F.viewing_angle(cm.src, cm.runs, cm.lim, cm.snap.get("models_lightcurves"))
+    _assert_rendered_figure(fig_va_m)
+    assert any("Metzger" in (ln.get_label() or "") for ln in fig_va_m.axes[1].lines)
+
+    # host_dust_impact figure renders cleanly on synthetic Suite 10 summary
+    dust_df = pd.DataFrame([
+        dict(base_model="Bu2026Fixed", dust_tier="NoHostDust", vt_ratio_vs_nodust=1.0, r95=180.0, r95_err_mc=2.0),
+        dict(base_model="Bu2026Fixed", dust_tier="sGRB_Fong2022", vt_ratio_vs_nodust=0.92, r95=195.0, r95_err_mc=2.2),
+        dict(base_model="Bu2026Fixed", dust_tier="sGRB_DustyTail_Nugent2022", vt_ratio_vs_nodust=0.78, r95=230.0, r95_err_mc=2.8),
+        dict(base_model="Bu2026Fixed", dust_tier="StarFormingDisk_HighDust", vt_ratio_vs_nodust=0.55, r95=327.0, r95_err_mc=4.0),
+        dict(base_model="Bu2026Vary", dust_tier="NoHostDust", vt_ratio_vs_nodust=1.0, r95=620.0, r95_err_mc=10.0),
+        dict(base_model="Bu2026Vary", dust_tier="sGRB_Fong2022", vt_ratio_vs_nodust=0.91, r95=680.0, r95_err_mc=11.0),
+        dict(base_model="Bu2026Vary", dust_tier="sGRB_DustyTail_Nugent2022", vt_ratio_vs_nodust=0.76, r95=815.0, r95_err_mc=14.0),
+        dict(base_model="Bu2026Vary", dust_tier="StarFormingDisk_HighDust", vt_ratio_vs_nodust=0.52, r95=1190.0, r95_err_mc=21.0),
+    ])
+    fig_hd = F.host_dust_impact(dust_df)
+    _assert_rendered_figure(fig_hd)
+    plt.close("all")

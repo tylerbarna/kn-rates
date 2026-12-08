@@ -29,10 +29,10 @@ if [ "${n_h5}" -lt 90 ]; then
 fi
 
 if [ "${SKIP_PREFLIGHT_CHECK}" != "1" ]; then
-    n_gen_cache=$(find "$HOME/.cache/survey-sim/ztf_boom" -maxdepth 1 -name 'boom_cache_v2_*.bin' 2>/dev/null | wc -l)
-    n_srch_cache=$(find "${EXPOSURE_DIR}" -maxdepth 1 -name 'boom_cache_v2_*.bin' 2>/dev/null | wc -l)
+    n_gen_cache=$(find "$HOME/.cache/survey-sim/ztf_boom" -maxdepth 1 -name 'boom_cache_v3_*.bin' 2>/dev/null | wc -l)
+    n_srch_cache=$(find "${EXPOSURE_DIR}" -maxdepth 1 -name 'boom_cache_v3_*.bin' 2>/dev/null | wc -l)
     if [ "${n_gen_cache}" -eq 0 ] || [ "${n_srch_cache}" -eq 0 ]; then
-        echo "[ERROR] boom_cache_v2_*.bin missing (generic=${n_gen_cache}, searched=${n_srch_cache})." >&2
+        echo "[ERROR] boom_cache_v3_*.bin missing (generic=${n_gen_cache}, searched=${n_srch_cache})." >&2
         echo "        Run: EXPOSURE_DIR=${EXPOSURE_DIR} sbatch --wait scripts/00_preflight_cache_and_ablation.sh" >&2
         exit 3
     fi
@@ -45,12 +45,14 @@ mkdir -p logs \
          logs/07_gw170817_rate_limits \
          logs/08_matched_ensembles \
          logs/09_imposter_contamination \
+         logs/10_host_dust_systematics \
          results/01_large_scale_rate_limits \
          results/02_granular_criteria_sweep/candidates \
          results/03_prior_vs_at2017gfo \
          results/07_gw170817_rate_limits \
          results/08_matched_ensembles \
-         results/09_imposter_contamination
+         results/09_imposter_contamination \
+         results/10_host_dust_systematics
 
 echo "=============================================================================="
 echo "SUBMITTING FULL FIXED survey-sim RERUN PIPELINE"
@@ -104,9 +106,12 @@ s08_id=$(EXPOSURE_DIR="${EXPOSURE_DIR}" sbatch --parsable --export=ALL,EXPOSURE_
 # 6. Suite 09 (imposter campaign on searched exposures)
 s09_id=$(EXPOSURE_DIR="${EXPOSURE_DIR}" sbatch --parsable --export=ALL,EXPOSURE_DIR="${EXPOSURE_DIR}" scripts/09_run_imposter_campaign.sh)
 
-# 7. Autonomous Finalizer (runs after all suites terminate)
+# 7. Suite 10 (host-galaxy dust systematics, 160 array tasks %80)
+s10_id=$(sbatch --parsable scripts/10_run_host_dust_systematics.sh)
+
+# 8. Autonomous Finalizer (runs after all suites terminate)
 fin_id=$(sbatch --parsable \
-    --dependency="afterany:${agg01_id}:${s02_mrg_id}:${s03_id}:${agg07_id}:${s08_id}:${s09_id}" \
+    --dependency="afterany:${agg01_id}:${s02_mrg_id}:${s03_id}:${agg07_id}:${s08_id}:${s09_id}:${s10_id}" \
     scripts/finalize_fixed_rerun.sh)
 
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -139,7 +144,8 @@ payload = {
         "suite07_agg": {"id": "${agg07_id}", "dep": "afterany:${s07_id}:${agg01_id}"},
         "suite08_array": {"id": "${s08_id}", "tasks": "0-999%100", "mem": "32g", "time": "02:00:00"},
         "suite09": {"id": "${s09_id}", "mem": "64g", "time": "03:00:00"},
-        "finalizer": {"id": "${fin_id}", "dep": "afterany:${agg01_id}:${s02_mrg_id}:${s03_id}:${agg07_id}:${s08_id}:${s09_id}"},
+        "suite10_array": {"id": "${s10_id}", "tasks": "0-159%80", "mem": "24g", "time": "01:30:00"},
+        "finalizer": {"id": "${fin_id}", "dep": "afterany:${agg01_id}:${s02_mrg_id}:${s03_id}:${agg07_id}:${s08_id}:${s09_id}:${s10_id}"},
     },
 }
 Path("${MANIFEST_PATH}").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

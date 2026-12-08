@@ -3,7 +3,7 @@
 # SCRIPT 00: Preflight Cache-Warmer, Memory Benchmark & 4-Stage Factor Ablation
 # ==============================================================================
 # Purpose:
-#   1. Sequentially warms survey-sim's boom_cache_v2_n*.bin binary caches for
+#   1. Sequentially warms survey-sim's boom_cache_v3_n*.bin binary caches for
 #      both generic ztf_boom and searched ztf_boom_searched (preventing
 #      concurrent-writer corruption when Slurm arrays launch).
 #   2. Runs a 200k-transient controlled-seed factor ablation and records peak RSS.

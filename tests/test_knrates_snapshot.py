@@ -211,3 +211,72 @@ def test_snapshot_api_and_collect_validation_branches(tmp_path: Path):
         if "task_1" in f.name:
             f.unlink()
     assert collect.main(["--results-dir", str(res), "--out-dir", str(out), "--force", "--allow-shrink"]) == 0
+
+
+def test_collect_suite10_host_dust_and_analysis(tmp_path: Path):
+    from knrates import analysis as A
+
+    res = tmp_path / "results"
+    tiers = [
+        ("NoHostDust", 0.0, 0.0, 0.0, 100),
+        ("sGRB_Fong2022", 0.05, 0.15, 1.5, 92),
+        ("sGRB_DustyTail_Nugent2022", 0.20, 0.35, 2.5, 76),
+        ("StarFormingDisk_HighDust", 0.50, 0.50, 3.0, 52),
+    ]
+    for bm in ("Bu2026Fixed", "Bu2026Vary"):
+        scale = 1.0 if bm == "Bu2026Fixed" else 0.3
+        for tier, mean_av, std_av, max_av, n_det_base in tiers:
+            label = f"{bm}__{tier}"
+            d = res / "10_host_dust_systematics" / label
+            d.mkdir(parents=True, exist_ok=True)
+            n_det = int(round(n_det_base * scale))
+            n_sim = 1000
+            eff = n_det / n_sim
+            f = d / f"ztf_{label}_1k_task_000_run_0_2026-12-08_12:00:00.json"
+            payload = {
+                "type": "SimulationResult",
+                "n_simulated": n_sim,
+                "n_detected": n_det,
+                "rate_summaries": [{
+                    "transient_type": "Kilonova",
+                    "volumetric_rate": 1000.0,
+                    "overall_efficiency": round(eff, 5),
+                    "n_simulated": n_sim,
+                    "n_detected": n_det,
+                    "z_max": 0.15,
+                    "survey_omega_sr": 8.2,
+                    "survey_duration_years": 8.0,
+                    "effective_vt_gpc3_yr": eff * 0.10,
+                }],
+                "detected_sources": [],
+            }
+            f.write_text(json.dumps(payload))
+            meta = {
+                "suite": "10",
+                "model": label,
+                "base_model": bm,
+                "dust_tier": tier,
+                "host_av_mean": mean_av,
+                "host_av_std": std_av,
+                "host_av_max": max_av,
+                "detected_host_av_mean": mean_av * 0.8,
+                "n_transients": n_sim,
+                "run_index": 0,
+                "task_id": "000",
+                "seed": 123,
+                "z_max": 0.15,
+            }
+            Path(f"{f}.metadata.json").write_text(json.dumps(meta))
+
+    tables, manifest, errors = collect.build(res)
+    assert errors == []
+    assert "suite10_runs" in tables
+    assert len(tables["suite10_runs"]) == 8
+    df_dust = A.host_dust_sensitivity(tables["suite10_runs"])
+    assert len(df_dust) == 8
+    fix_nodust = df_dust[(df_dust["base_model"] == "Bu2026Fixed") & (df_dust["dust_tier"] == "NoHostDust")].iloc[0]
+    fix_sf = df_dust[(df_dust["base_model"] == "Bu2026Fixed") & (df_dust["dust_tier"] == "StarFormingDisk_HighDust")].iloc[0]
+    assert fix_nodust["vt_ratio_vs_nodust"] == pytest.approx(1.0)
+    assert fix_nodust["r95_inflation_pct"] == pytest.approx(0.0)
+    assert fix_sf["vt_ratio_vs_nodust"] == pytest.approx(0.52)
+    assert fix_sf["r95_inflation_pct"] > 90.0
