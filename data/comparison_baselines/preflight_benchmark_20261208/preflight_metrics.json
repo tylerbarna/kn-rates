@@ -1,5 +1,5 @@
 {
-  "created_utc": "2026-12-08T20:06:41Z",
+  "created_utc": "2026-12-08T22:58:52Z",
   "survey_sim_file": "/users/8/barna314/survey-sim/python/survey_sim/__init__.py",
   "default_noiseless_flag": false,
   "n_transients_per_stage": 200000,
@@ -7,17 +7,27 @@
   "generic_survey": {
     "n_observations": 1293391,
     "duration_years": 8.005711175906768,
-    "load_seconds": 35.71,
-    "v2_caches": [
+    "load_seconds": 2.95,
+    "v3_caches": [
       {
-        "path": "/users/8/barna314/.cache/survey-sim/ztf_boom/boom_cache_v2_n97_ca2da5585173ddea.bin",
-        "size_bytes": 437166174,
-        "size_mb": 416.91
+        "path": "/users/8/barna314/.cache/survey-sim/ztf_boom/boom_cache_v3_n14_1c9defb615001a99.bin",
+        "size_bytes": 57336308,
+        "size_mb": 54.68
       },
       {
-        "path": "/users/8/barna314/.cache/survey-sim/ztf_boom/boom_cache_v2_n97_d664cca70fbc036c.bin",
-        "size_bytes": 106058078,
-        "size_mb": 101.14
+        "path": "/users/8/barna314/.cache/survey-sim/ztf_boom/boom_cache_v3_n23_3193d22218069dc5.bin",
+        "size_bytes": 79103846,
+        "size_mb": 75.44
+      },
+      {
+        "path": "/users/8/barna314/.cache/survey-sim/ztf_boom/boom_cache_v3_n23_8e64daacf9b35ca1.bin",
+        "size_bytes": 99370326,
+        "size_mb": 94.77
+      },
+      {
+        "path": "/users/8/barna314/.cache/survey-sim/ztf_boom/boom_cache_v3_n97_f3a78966aee8f5d6.bin",
+        "size_bytes": 437166174,
+        "size_mb": 416.91
       }
     ]
   },
@@ -26,15 +36,15 @@
     "n_h5_files": 97,
     "n_observations": 1289175,
     "duration_years": 7.953245747570538,
-    "load_seconds": 38.07,
-    "v2_caches": [
+    "load_seconds": 44.55,
+    "v3_caches": [
       {
-        "path": "/scratch.global/barna314/real-ztf-search/runs/full_aux_p123_20261126/ztf_boom_searched/boom_cache_v2_n97_9ff8a3f9487010af.bin",
+        "path": "/scratch.global/barna314/real-ztf-search/runs/full_aux_p123_20261126/ztf_boom_searched/boom_cache_v3_n97_049ffd8cf8be22bb.bin",
         "size_bytes": 435741166,
         "size_mb": 415.56
       }
     ]
   },
-  "peak_rss_gb": 13.796,
-  "total_elapsed_seconds": 476.56
+  "peak_rss_gb": 14.953,
+  "total_elapsed_seconds": 548.92
 }
