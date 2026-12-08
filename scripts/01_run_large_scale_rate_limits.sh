@@ -63,6 +63,9 @@ elif [ -d "${PROJECT_DIR}/.conda" ]; then
 else
     echo "Warning: No standard conda environment matched; using currently active environment: $(which python)"
 fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
+fi
 
 echo "=============================================================================="
 echo "Job ID:           ${SLURM_JOB_ID:-LOCAL}"

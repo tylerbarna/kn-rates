@@ -50,6 +50,9 @@ elif [ -d "${PROJECT_DIR}/.conda" ]; then
 else
     echo "Warning: No standard conda environment matched; using currently active environment: $(which python)"
 fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
+fi
 
 # Suite 01 output directory (defaults to canonical fiducial rate limits)
 TARGET_DIR="${1:-results/01_large_scale_rate_limits}"
@@ -75,7 +78,7 @@ echo "      Synced canonical benchmark to results/rate_limit_benchmark.csv"
 
 # 2. Update the version-controlled results snapshot (validated, atomic; never fails this job)
 echo "[2/3] Updating results snapshot (snapshots/knrates_results_latest.zip)..."
-bash scripts/update_results_snapshot.sh || echo "[WARN] snapshot update failed; previous snapshot kept"
+bash scripts/update_results_snapshot.sh --suites suite01 || echo "[WARN] snapshot update failed; previous snapshot kept"
 
 # 3. Execute Notebook 02 to populate rich boxplots, ECDFs, and scatter plots
 echo "[3/3] Re-executing Notebook 02 to generate populated distribution plots..."

@@ -84,8 +84,11 @@ s02_mrg_id=$(sbatch --parsable \
         else
             conda activate \"\$HOME/.conda/envs/simsurvey_no_gpu\"
         fi
+        if [ -n \"\${CONDA_PREFIX:-}\" ]; then
+            export PATH=\"\${CONDA_PREFIX}/bin:\${PATH}\"
+        fi
         python analysis_suites/02_granular_criteria_sweep/fast_criteria_filter.py --merge-only
-        bash scripts/update_results_snapshot.sh || echo \"[WARN] snapshot update failed\"
+        bash scripts/update_results_snapshot.sh --suites suite02 || echo \"[WARN] snapshot update failed\"
     ")
 
 # 3. Suite 03
@@ -111,6 +114,9 @@ MANIFEST_PATH="logs/submitted_rerun_jobs_${STAMP}.json"
 SURVEY_SIM_SHA=$(git -C "$HOME/survey-sim" rev-parse HEAD 2>/dev/null || echo "unknown")
 KN_RATES_SHA=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
 
+if [ -d "$HOME/.conda/envs/simsurvey_no_gpu/bin" ]; then
+    export PATH="$HOME/.conda/envs/simsurvey_no_gpu/bin:${PATH}"
+fi
 python - <<PY
 import json
 from pathlib import Path

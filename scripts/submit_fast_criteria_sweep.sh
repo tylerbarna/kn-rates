@@ -111,8 +111,11 @@ if [ "${MODE}" = "ensemble" ]; then
             else
                 conda activate \"\$HOME/.conda/envs/simsurvey_no_gpu\"
             fi
+            if [ -n \"\${CONDA_PREFIX:-}\" ]; then
+                export PATH=\"\${CONDA_PREFIX}/bin:\${PATH}\"
+            fi
             python analysis_suites/02_granular_criteria_sweep/fast_criteria_filter.py --merge-only
-            bash scripts/update_results_snapshot.sh || echo \"[WARN] snapshot update failed\"
+            bash scripts/update_results_snapshot.sh --suites suite02 || echo \"[WARN] snapshot update failed\"
         ")
 else
     filter_job_id=$(sbatch --parsable \

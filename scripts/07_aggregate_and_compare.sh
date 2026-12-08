@@ -49,6 +49,9 @@ elif [ -d "${PROJECT_DIR}/.conda" ]; then
 else
     echo "Warning: No standard conda environment matched; using currently active environment: $(which python)"
 fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
+fi
 
 SUITE07_DIR="${1:-results/07_gw170817_rate_limits}"
 SUITE01_CSV="${2:-results/01_large_scale_rate_limits/rate_limit_summary.csv}"
@@ -69,7 +72,7 @@ python analysis_suites/07_gw170817_rate_limits/aggregate_and_compare_suite01.py 
     --output-dir "${SUITE07_DIR}"
 
 echo "Updating results snapshot and re-executing Notebook 04..."
-bash scripts/update_results_snapshot.sh || echo "[WARN] snapshot update failed; previous snapshot kept"
+bash scripts/update_results_snapshot.sh --suites suite07 || echo "[WARN] snapshot update failed; previous snapshot kept"
 python -c "
 from pathlib import Path
 import execute_notebooks

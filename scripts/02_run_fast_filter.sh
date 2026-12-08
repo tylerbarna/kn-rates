@@ -47,6 +47,9 @@ elif [ -d "$HOME/.conda/envs/simsurvey_no_gpu" ]; then
 elif [ -d "${PROJECT_DIR}/.conda" ]; then
     conda activate "${PROJECT_DIR}/.conda"
 fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
+fi
 
 CANDIDATES_DIR="${CANDIDATES_DIR:-results/02_granular_criteria_sweep/candidates}"
 OUTPUT_DIR="${OUTPUT_DIR:-results/02_granular_criteria_sweep}"
@@ -87,7 +90,7 @@ fi
 python analysis_suites/02_granular_criteria_sweep/fast_criteria_filter.py "${ARGS[@]}"
 
 if [ -z "${SLURM_ARRAY_TASK_ID:-}" ]; then
-    bash scripts/update_results_snapshot.sh || echo "[WARN] snapshot update failed; previous snapshot kept"
+    bash scripts/update_results_snapshot.sh --suites suite02 || echo "[WARN] snapshot update failed; previous snapshot kept"
 else
     echo "[INFO] Array task ${SLURM_ARRAY_TASK_ID}; deferring snapshot update to merge job."
 fi

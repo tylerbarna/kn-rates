@@ -47,6 +47,9 @@ elif [ -d "$HOME/.conda/envs/simsurvey_no_gpu" ]; then
 elif [ -d "${PROJECT_DIR}/.conda" ]; then
     conda activate "${PROJECT_DIR}/.conda"
 fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
+fi
 
 OUT_DIR="${OUT_DIR:-results/09_imposter_contamination}"
 N_STUDY9A="${N_STUDY9A:-150000}"

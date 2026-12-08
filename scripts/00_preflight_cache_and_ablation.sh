@@ -49,6 +49,9 @@ elif [ -d "$HOME/.conda/envs/simsurvey_no_gpu" ]; then
 elif [ -d "${PROJECT_DIR}/.conda" ]; then
     conda activate "${PROJECT_DIR}/.conda"
 fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
+fi
 
 EXPOSURE_DIR="${EXPOSURE_DIR:-/scratch.global/barna314/real-ztf-search/runs/full_aux_p123_20261126/ztf_boom_searched}"
 N_TRANSIENTS="${N_TRANSIENTS:-200000}"
