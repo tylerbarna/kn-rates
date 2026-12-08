@@ -33,6 +33,7 @@ mkdir -p logs/07_gw170817_rate_limits results/07_gw170817_rate_limits
 # Activate Conda environment
 if command -v module &>/dev/null; then
     module load conda 2>/dev/null || true
+    module load hdf5 2>/dev/null || true
 fi
 
 eval "$(conda shell.bash hook 2>/dev/null || true)"
@@ -67,12 +68,12 @@ python analysis_suites/07_gw170817_rate_limits/aggregate_and_compare_suite01.py 
     --suite01-fallback-csv "${SUITE01_FALLBACK}" \
     --output-dir "${SUITE07_DIR}"
 
-echo "Updating results snapshot and re-executing Notebook 07..."
+echo "Updating results snapshot and re-executing Notebook 04..."
 bash scripts/update_results_snapshot.sh || echo "[WARN] snapshot update failed; previous snapshot kept"
 python -c "
 from pathlib import Path
 import execute_notebooks
-execute_notebooks.execute_notebook(Path('notebooks/07_gw170817_fixed_parameter_analysis.ipynb'))
-" || echo "[WARN] notebook 07 execution failed"
+execute_notebooks.execute_notebook(Path('notebooks/04_systematics_and_convergence.ipynb'))
+" || echo "[WARN] notebook 04 execution failed"
 
 echo "Suite 07 aggregation and Suite 01 comparative analysis completed successfully."

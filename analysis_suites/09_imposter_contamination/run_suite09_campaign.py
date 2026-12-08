@@ -45,6 +45,7 @@ if str(REPO_ROOT) not in sys.path:
 from knrates import criteria as KC
 from knrates import imposters as IMP
 from knrates import literature as L
+from knrates.ensembles import resolve_local_boom_hdf5_paths
 
 FADE_ONLY_RISE = 99.0
 
@@ -172,7 +173,13 @@ def _passes_regime_rust_rise_semantics(pts: Sequence[KC.Point], cfg: Dict[str, A
     return bool(fade_ok or rise_ok)
 
 
-def run_study_9a(survey: Any, kn_model: Any, n_sim: int, seed: int = 20261126) -> pd.DataFrame:
+def run_study_9a(
+    survey: Any,
+    kn_model: Any,
+    n_sim: int,
+    seed: int = 20261126,
+    exposure_source: str = "generic_ztf_boom",
+) -> pd.DataFrame:
     """Quantify noisy-filter vs. noiseless-engine WLS slope bias and min_rise_rate=0 vs. 99 across 8 regimes."""
     from survey_sim import DetectionCriteria, FixedBu2026KilonovaPopulation, SimulationPipeline
 
@@ -180,6 +187,7 @@ def run_study_9a(survey: Any, kn_model: Any, n_sim: int, seed: int = 20261126) -
         snr_threshold=3.0, snr_threshold_secondary=2.0, min_detections=1, min_detections_primary=1,
         max_timespan_days=35.0, min_time_separation_hours=0.0, require_fast_transient=False,
         min_rise_rate=FADE_ONLY_RISE, min_fade_rate=0.0, min_galactic_lat=15.0,
+        noiseless=False,
     )
 
     rows: List[Dict[str, Any]] = []
@@ -196,18 +204,27 @@ def run_study_9a(survey: Any, kn_model: Any, n_sim: int, seed: int = 20261126) -
         vt_per_eff, _, recs = _extract_source_records(res_loose)
 
         for reg_name, cfg in SLOPE_SYSTEMATIC_REGIMES.items():
-            det_reg = DetectionCriteria(**cfg)
-            res_eng = SimulationPipeline(
+            det_clean = DetectionCriteria(**cfg, noiseless=True)
+            res_clean = SimulationPipeline(
                 survey=survey, populations=[pop], models={"Kilonova": kn_model},
-                detection=det_reg, n_transients=n_sim, seed=seed,
+                detection=det_clean, n_transients=n_sim, seed=seed,
             ).run()
-            n_clean = int(res_eng.n_detected)
-            vt_clean = float(res_eng.rate_summaries[0].effective_vt_gpc3_yr)
+            n_clean = int(res_clean.n_detected)
+            vt_clean = float(res_clean.rate_summaries[0].effective_vt_gpc3_yr)
+
+            det_noisy_eng = DetectionCriteria(**cfg, noiseless=False)
+            res_noisy_eng = SimulationPipeline(
+                survey=survey, populations=[pop], models={"Kilonova": kn_model},
+                detection=det_noisy_eng, n_transients=n_sim, seed=seed,
+            ).run()
+            n_eng_noisy = int(res_noisy_eng.n_detected)
+            vt_eng_noisy = float(res_noisy_eng.rate_summaries[0].effective_vt_gpc3_yr)
+
             n_noisy = sum(1 for r in recs if _passes_regime_rust_rise_semantics(r["pts_noisy"], cfg))
             vt_noisy = (n_noisy / n_sim) * vt_per_eff
             ratio = (vt_noisy / vt_clean) if vt_clean > 0 else float("nan")
             rows.append({
-                "exposure_source": "local_mac_generic_ztf_boom_exploratory",
+                "exposure_source": exposure_source,
                 "model": model_label,
                 "regime": reg_name,
                 "n_simulated": n_sim,
@@ -218,6 +235,8 @@ def run_study_9a(survey: Any, kn_model: Any, n_sim: int, seed: int = 20261126) -
                 "noisy_over_noiseless_ratio": ratio,
                 "noisy_minus_noiseless_pct": 100.0 * (ratio - 1.0) if math.isfinite(ratio) else float("nan"),
                 "engine_direct_noiseless_n": n_clean,
+                "engine_direct_noisy_n": n_eng_noisy,
+                "vt_engine_noisy_gpc3_yr": vt_eng_noisy,
             })
         print(f"[Study 9A] {model_label}: n={n_sim:,} loose={len(recs):,} across 8 in-engine regimes ({time.perf_counter()-t0:.1f}s)", flush=True)
         del res_loose, recs
@@ -225,7 +244,13 @@ def run_study_9a(survey: Any, kn_model: Any, n_sim: int, seed: int = 20261126) -
     return pd.DataFrame(rows)
 
 
-def run_study_9b(survey: Any, kn_model: Any, scale: float = 1.0, seed: int = 20261126) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def run_study_9b(
+    survey: Any,
+    kn_model: Any,
+    scale: float = 1.0,
+    seed: int = 20261126,
+    exposure_source: str = "generic_ztf_boom",
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Inject signal + all 8 contaminant classes (fiesta + parametric) and evaluate regimes x color gates."""
     from survey_sim import (
         CsmInteractionPopulation, DetectionCriteria, FbotPopulation, FiestaCocoonModel,
@@ -315,7 +340,7 @@ def run_study_9b(survey: Any, kn_model: Any, scale: float = 1.0, seed: int = 202
         slopes = [r["color"]["color_slope_gr_per_day"] for r in fid_recs if math.isfinite(r["color"]["color_slope_gr_per_day"])]
         late_c = [r["color"]["late_g_minus_r"] for r in fid_recs if math.isfinite(r["color"]["late_g_minus_r"])]
         color_rows.append({
-            "exposure_source": "local_mac_generic_ztf_boom_exploratory",
+            "exposure_source": exposure_source,
             "transient_class": tcls,
             "engine": engine_tag,
             "n_simulated": n_sim,
@@ -337,7 +362,7 @@ def run_study_9b(survey: Any, kn_model: Any, scale: float = 1.0, seed: int = 202
                 vt_err = (math.sqrt(max(n_pass, 1)) / n_sim) * vt_per_eff if n_pass > 0 else 0.0
                 for mv in variants:
                     vt_rows.append({
-                        "exposure_source": "local_mac_generic_ztf_boom_exploratory",
+                        "exposure_source": exposure_source,
                         "regime": reg_name,
                         "color_gate": cgate_name,
                         "transient_class": tcls,
@@ -360,24 +385,33 @@ def run_study_9b(survey: Any, kn_model: Any, scale: float = 1.0, seed: int = 202
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out-dir", type=Path, default=REPO_ROOT / "results" / "09_imposter_contamination")
+    ap.add_argument("--exposure-dir", type=Path, default=None,
+                    help="Optional directory of searched monthly ZTF HDF5 files (ztf_YYYYMM.h5) from knsearch.exposure_export.")
     ap.add_argument("--n-study9a", type=int, default=150_000, help="Injections per KN model in Study 9A")
     ap.add_argument("--scale-9b", type=float, default=1.0, help="Scale factor on Study 9B injection counts")
     ap.add_argument("--seed", type=int, default=20261126)
     args = ap.parse_args(argv)
 
-    from survey_sim import FiestaKNModel, load_ztf_survey
+    from survey_sim import FiestaKNModel, SurveyStore, load_ztf_survey
 
     t_all = time.perf_counter()
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    survey = load_ztf_survey(start="201803", end="202603", nside=64)
+    if args.exposure_dir is not None:
+        h5_paths = resolve_local_boom_hdf5_paths(Path(args.exposure_dir), start="201803", end="202603")
+        print(f"[Suite 09] Loading {len(h5_paths)} searched ZTF HDF5 files from {args.exposure_dir}...", flush=True)
+        survey = SurveyStore.from_ztf_boom(h5_paths, nside=64)
+        exposure_source = "msi_searched_ztf_boom_p123"
+    else:
+        survey = load_ztf_survey(start="201803", end="202603", nside=64)
+        exposure_source = "generic_ztf_boom"
     kn_model = FiestaKNModel(survey="ztf")
 
-    df_9a = run_study_9a(survey, kn_model, n_sim=args.n_study9a, seed=args.seed)
+    df_9a = run_study_9a(survey, kn_model, n_sim=args.n_study9a, seed=args.seed, exposure_source=exposure_source)
     df_9a.to_csv(out_dir / "wls_slope_and_rise_systematic.csv", index=False)
 
-    vt_df, color_df = run_study_9b(survey, kn_model, scale=args.scale_9b, seed=args.seed)
+    vt_df, color_df = run_study_9b(survey, kn_model, scale=args.scale_9b, seed=args.seed, exposure_source=exposure_source)
     vt_df.to_csv(out_dir / "suite09_vt_by_regime.csv", index=False)
     color_df.to_csv(out_dir / "suite09_color_summary.csv", index=False)
 
@@ -404,8 +438,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     manifest = {
         "suite": "09_imposter_contamination",
-        "exposure_source": "local_mac_generic_ztf_boom_exploratory",
-        "note": "Exploratory local ZTF exposure store (not restricted searched_images.parquet); do not overwrite Suite 01/08 MSI rate limits.",
+        "exposure_source": exposure_source,
+        "exposure_dir": str(args.exposure_dir) if args.exposure_dir is not None else None,
+        "note": (
+            "Executed on MSI searched ZTF BOOM exposure logs."
+            if args.exposure_dir is not None
+            else "Executed on generic ZTF BOOM exposure store."
+        ),
         "n_study9a_per_model": args.n_study9a,
         "scale_9b": args.scale_9b,
         "seed": args.seed,

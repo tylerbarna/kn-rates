@@ -11,12 +11,12 @@
 #   - Quantifies the selection bias toward high-mass, blue wind components.
 #   - Evaluates the divergence in effective search volume <VT> and rate limits R_95%.
 # ==============================================================================
-# Resource allocations aligned with MSI msismall partition (3900 MB/core):
+# Resource allocations aligned with MSI msismall telemetry (median RSS 35.92 GB, max 39.56 GB; max walltime 12557s = 3.49h):
 #SBATCH -p msismall
-#SBATCH --time=12:00:00
+#SBATCH --time=04:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=256g
+#SBATCH --mem=64g
 #SBATCH --tmp=30g
 #SBATCH --mail-type=BEGIN,END,FAIL
 #SBATCH --mail-user=barna314@umn.edu
@@ -28,6 +28,7 @@ set -euo pipefail
 
 # Suppress CUPTI initialization warnings on CPU compute nodes
 export JAX_PLATFORMS=cpu
+export OMP_NUM_THREADS=8
 
 PROJECT_DIR="${PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 cd "${PROJECT_DIR}"

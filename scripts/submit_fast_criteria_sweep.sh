@@ -69,17 +69,19 @@ done
 
 if [ "${MODE}" = "fiducial" ]; then
     ARRAY_RANGE="0-2"
+    CAND_ARRAY_SPEC="0-2"
     TOTAL_TASKS=3
     echo "[INFO] Running in FIDUCIAL mode across all 3 models (3 array tasks)."
 else
     TOTAL_TASKS=$(( 3 * N_SAMPLES ))
     ARRAY_RANGE="0-$(( TOTAL_TASKS - 1 ))"
+    CAND_ARRAY_SPEC="${ARRAY_RANGE}%100"
     echo "[INFO] Running in ENSEMBLE mode with ${N_SAMPLES} samples per model (${TOTAL_TASKS} array tasks total)."
 fi
 
 # Submit candidate simulation array
 cand_job_id=$(sbatch --parsable \
-    --array="${ARRAY_RANGE}" \
+    --array="${CAND_ARRAY_SPEC}" \
     --export=ALL,MODE="${MODE}",N_SAMPLES="${N_SAMPLES}",RANDOMIZE_PARAMS="${RANDOMIZE}" \
     scripts/02_run_fast_candidates_simulation.sh)
 
@@ -95,12 +97,22 @@ if [ "${MODE}" = "ensemble" ]; then
     # Chained instant merge job to unify per-model CSVs into granular_sweep_metrics.csv
     merge_job_id=$(sbatch --parsable \
         --dependency="afterok:${filter_job_id}" \
-        -p msismall --time=00:10:00 --cpus-per-task=1 --mem=8g \
+        -p msismall --time=00:15:00 --cpus-per-task=1 --mem=8g \
         --job-name=kn_crit_merge \
         --output=logs/02_fast_criteria_sweep/merge_%j.log \
         --wrap="
-            eval \"\$(conda shell.bash hook 2>/dev/null)\" && conda activate kn_rates_dev || conda activate simsurvey_no_gpu
+            set -euo pipefail
+            module load conda hdf5 2>/dev/null || true
+            eval \"\$(conda shell.bash hook 2>/dev/null || true)\"
+            if conda env list | grep -q \"kn_rates_dev\"; then
+                conda activate kn_rates_dev
+            elif conda env list | grep -q \"simsurvey_no_gpu\"; then
+                conda activate simsurvey_no_gpu
+            else
+                conda activate \"\$HOME/.conda/envs/simsurvey_no_gpu\"
+            fi
             python analysis_suites/02_granular_criteria_sweep/fast_criteria_filter.py --merge-only
+            bash scripts/update_results_snapshot.sh || echo \"[WARN] snapshot update failed\"
         ")
 else
     filter_job_id=$(sbatch --parsable \

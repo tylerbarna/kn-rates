@@ -13,18 +13,18 @@
 #   - 300 array tasks x 1,000,000 transients = 300,000,000 total simulated transients
 #   - 100,000,000 transients per model family (10x statistics of monolithic 10M run)
 #
-# MSI msismall Resource Calibration:
-#   - Memory: 128 GB per task (massive headroom over 25-35 GB peak RSS, completely eliminating OOMs)
-#   - Walltime: 04:00:00 (~1.5-2.0 hours per 1M run, 2x safety cushion)
-#   - Scheduling: Runs concurrently across standard 248 GB msismall nodes (no waiting for 755 GB nodes)
+# MSI msismall Resource Calibration (empirical telemetry: median RSS 20.25 GB, max 38.30 GB; max walltime 942s):
+#   - Memory: 64 GB per task (1.67x max headroom, half the FairShare cost of 128 GB)
+#   - Walltime: 01:30:00 (5.7x max measured runtime cushion, fast backfill)
+#   - Scheduling: %100 concurrency cap across standard 248 GB msismall nodes
 # ==============================================================================
 #SBATCH -p msismall
-#SBATCH --time=04:00:00
+#SBATCH --time=01:30:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=128g
+#SBATCH --mem=64g
 #SBATCH --tmp=30g
-#SBATCH --array=0-299
+#SBATCH --array=0-299%100
 #SBATCH --mail-type=BEGIN,END,FAIL
 #SBATCH --mail-user=barna314@umn.edu
 #SBATCH --job-name=kn_rate_limits_1M_ensemble
@@ -35,6 +35,7 @@ set -euo pipefail
 
 # Suppress CUPTI initialization warnings on CPU compute nodes
 export JAX_PLATFORMS=cpu
+export OMP_NUM_THREADS=8
 
 # Determine project root dynamically
 PROJECT_DIR="${PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
@@ -47,7 +48,6 @@ mkdir -p logs/01_large_scale_rate_limits results/01_large_scale_rate_limits
 if command -v module &>/dev/null; then
     module load conda 2>/dev/null || true
     module load hdf5 2>/dev/null || true
-    module load cuda/12.0 2>/dev/null || true
 fi
 
 eval "$(conda shell.bash hook 2>/dev/null || true)"

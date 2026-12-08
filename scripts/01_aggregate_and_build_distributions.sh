@@ -34,6 +34,7 @@ mkdir -p logs/01_large_scale_rate_limits results/01_large_scale_rate_limits
 # Activate Conda environment
 if command -v module &>/dev/null; then
     module load conda 2>/dev/null || true
+    module load hdf5 2>/dev/null || true
 fi
 
 eval "$(conda shell.bash hook 2>/dev/null || true)"
