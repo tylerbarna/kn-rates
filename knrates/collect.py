@@ -705,7 +705,7 @@ def write_snapshot(tables: Dict[str, pd.DataFrame], manifest: dict, dest: Path) 
                 data = zf.read(f"{t}.csv")
                 if hashlib.sha256(data).hexdigest() != info["sha256"]:
                     raise RuntimeError(f"checksum mismatch for {t}")
-                if len(pd.read_csv(io.BytesIO(data))) != info["rows"] and info["rows"] > 0:
+                if info["rows"] > 0 and len(pd.read_csv(io.BytesIO(data))) != info["rows"]:
                     raise RuntimeError(f"row-count mismatch for {t}")
         os.chmod(tmp, 0o644)
         os.replace(tmp, dest)
