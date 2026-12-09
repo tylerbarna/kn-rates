@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
-"""Light-curve check of the one-zone Metzger models against AT2017gfo.
+"""Light-curve check of survey_sim's 300-shell Metzger models against AT2017gfo.
 
-Writes to results/model_lightcurves/ (picked up by `python -m knrates.collect --suites models`):
+Writes to results/model_lightcurves/ (picked up by ``python -m knrates.collect --suites models``):
   * metzger_lightcurves.csv   -- survey_sim's Metzger light curves (absolute AB mag, g/r/i, no extinction), computed
-                                 by the Rust helper in scripts/metzger_lightcurves/ with the exact library function
-                                 survey_sim uses
+                                 via ``survey_sim.MetzgerKNModel.evaluate_abs_mags``
   * at2017gfo_photometry.csv  -- PS1 g/r/i photometry of AT2017gfo as absolute magnitudes (data/at2017gfo/)
-
-Requires cargo; the helper builds offline if survey_sim's dependencies are in the local cargo cache.
 """
-import io
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -21,12 +16,32 @@ OUT = ROOT / "results" / "model_lightcurves"
 D_L_MPC = 40.7                                   # Cantiello et al. 2018 (knrates.literature.AT2017GFO)
 T0 = pd.Timestamp("2017-08-17T12:41:04.4")       # GW170817 merger time (UTC)
 
+METZGER_PARAM_SETS = [
+    ("metzger_fiducial_k1", 0.060, 0.15, 1.0),
+    ("metzger_blue_k0.5", 0.020, 0.25, 0.5),
+    ("metzger_mean_k1", 0.040, 0.15, 1.0),
+]
+
 
 def metzger_curves() -> pd.DataFrame:
-    crate = ROOT / "scripts" / "metzger_lightcurves"
-    res = subprocess.run(["cargo", "run", "--release", "--quiet", "--manifest-path", str(crate / "Cargo.toml")],
-                         check=True, capture_output=True, text=True)
-    return pd.read_csv(io.StringIO(res.stdout))
+    from survey_sim import MetzgerKNModel
+
+    kn = MetzgerKNModel()
+    times = np.geomspace(0.1, 25.0, 300).tolist()
+    bands = ["g", "r", "i"]
+    rows = []
+    for name, mej, vej, kappa in METZGER_PARAM_SETS:
+        mags = kn.evaluate_abs_mags(mej, vej, kappa, times, bands)
+        for band in bands:
+            for t, m in zip(times, mags[band]):
+                rows.append({
+                    "param_set": name,
+                    "inclination_deg": np.nan,
+                    "band": band,
+                    "t_days": round(float(t), 5),
+                    "abs_mag": round(float(m), 4),
+                })
+    return pd.DataFrame(rows)
 
 
 def at2017gfo_photometry() -> pd.DataFrame:
@@ -44,6 +59,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     m = metzger_curves()
     m.to_csv(OUT / "metzger_lightcurves.csv", index=False)
-    p = at2017gfo_photometry()
-    p.to_csv(OUT / "at2017gfo_photometry.csv", index=False)
-    print(f"wrote {len(m)} model rows and {len(p)} photometry rows to {OUT}")
+    print(f"wrote {len(m)} rows -> {OUT / 'metzger_lightcurves.csv'}")
+    a = at2017gfo_photometry()
+    a.to_csv(OUT / "at2017gfo_photometry.csv", index=False)
+    print(f"wrote {len(a)} rows -> {OUT / 'at2017gfo_photometry.csv'}")

@@ -196,6 +196,7 @@ def run_study_9a(
         pop = FixedBu2026KilonovaPopulation(
             -1.7, 0.2, 0.15, -1.1, 0.1, 0.35, inclination_em=inc_val,
             rate=1000.0, z_max=0.15, vary_inclination=vary_inc,
+            host_av_mean=0.0, host_av_std=0.0, host_av_max=0.0,
         )
         res_loose = SimulationPipeline(
             survey=survey, populations=[pop], models={"Kilonova": kn_model},
@@ -270,11 +271,11 @@ def run_study_9b(
 
     specs = [
         ("Bu2026Fixed", "both", _n(120_000), lambda: (
-            FixedBu2026KilonovaPopulation(-1.7, 0.2, 0.15, -1.1, 0.1, 0.35, 0.45, rate=100.0, z_max=0.15, vary_inclination=False),
+            FixedBu2026KilonovaPopulation(-1.7, 0.2, 0.15, -1.1, 0.1, 0.35, 0.45, rate=100.0, z_max=0.15, vary_inclination=False, host_av_mean=0.0, host_av_std=0.0, host_av_max=0.0),
             {"Kilonova": kn_model},
         )),
         ("Bu2026Vary", "both", _n(150_000), lambda: (
-            FixedBu2026KilonovaPopulation(-1.7, 0.2, 0.15, -1.1, 0.1, 0.35, 0.0, rate=100.0, z_max=0.15, vary_inclination=True),
+            FixedBu2026KilonovaPopulation(-1.7, 0.2, 0.15, -1.1, 0.1, 0.35, 0.0, rate=100.0, z_max=0.15, vary_inclination=True, host_av_mean=0.0, host_av_std=0.0, host_av_max=0.0),
             {"Kilonova": kn_model},
         )),
         ("SNIIb", "fiesta_only", _n(15_000), lambda: (

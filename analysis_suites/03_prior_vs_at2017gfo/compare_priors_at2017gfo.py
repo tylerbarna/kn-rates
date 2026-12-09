@@ -57,6 +57,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--n-runs", type=int, default=3, help="Number of Monte Carlo realizations per configuration.")
     parser.add_argument("--output-dir", default="results/03_prior_vs_at2017gfo")
     parser.add_argument("--seed", type=int, default=20261020)
+    parser.add_argument("--host-av-mean", type=float, default=0.0, help="Mean host-galaxy A_V prior (default: 0.0).")
+    parser.add_argument("--host-av-std", type=float, default=0.0, help="Stddev of host-galaxy A_V prior.")
+    parser.add_argument("--host-av-max", type=float, default=0.0, help="Upper bound of host-galaxy A_V prior.")
     parser.add_argument(
         "--no-overwrite",
         dest="overwrite",
@@ -211,18 +214,25 @@ def main():
                 rng = np.random.default_rng(seed)
 
                 # Build population
+                host_kw = {
+                    "host_av_mean": args.host_av_mean,
+                    "host_av_std": args.host_av_std,
+                    "host_av_max": args.host_av_max,
+                }
                 if pop_cfg.get("per_transient"):
-                    pop = Bu2026KilonovaPopulation(rate=pop_cfg["rate"], z_max=pop_cfg["z_max"])
+                    pop = Bu2026KilonovaPopulation(rate=pop_cfg["rate"], z_max=pop_cfg["z_max"], **host_kw)
                 elif pop_cfg.get("randomize"):
                     sample_kwargs = sample_random_broad_params(rng, pop_cfg["vary_inclination"])
                     sample_kwargs["rate"] = pop_cfg["rate"]
                     sample_kwargs["z_max"] = pop_cfg["z_max"]
+                    sample_kwargs.update(host_kw)
                     pop = FixedBu2026KilonovaPopulation(**sample_kwargs)
                 else:
                     pop_kwargs = {
                         k: v for k, v in pop_cfg.items()
                         if k not in ["randomize", "description", "per_transient"]
                     }
+                    pop_kwargs.update(host_kw)
                     pop = FixedBu2026KilonovaPopulation(**pop_kwargs)
 
                 pipeline = SimulationPipeline(

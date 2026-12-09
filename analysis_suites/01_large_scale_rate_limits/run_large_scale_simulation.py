@@ -3,8 +3,8 @@
 
 This module executes high-statistics Monte Carlo simulations ($N \\ge 10^5-10^6$
 transients per realization) across three canonical kilonova models:
-- Metzger: one-zone survey_sim Metzger model grid-fit to AT2017gfo photometry (an empirical AT2017gfo template;
-  kappa=398 is NOT a physical grey opacity, see docs/review_2026-11.md section 5)
+- Metzger: 300-shell velocity-stratified semi-analytic Metzger (2017) kilonova model calibrated
+  to AT2017gfo PS1 photometry (M_ej = 0.060 M_sun, v_ej = 0.15c, kappa = 1.0 cm^2/g)
 - Bu2026Fixed: 2-component numerical model (dynamical + wind) at fixed viewing angle (0.45 rad)
 - Bu2026Vary: 2-component numerical model with isotropic viewing angle distribution (flat in cos iota)
 
@@ -127,6 +127,9 @@ def parse_args() -> argparse.Namespace:
         default=0.15,
         help="Maximum redshift cutoff for injected transients (default: 0.15 to match ZTF horizon and prevent sample dilution).",
     )
+    parser.add_argument("--host-av-mean", type=float, default=0.0, help="Mean host-galaxy A_V prior (default: 0.0).")
+    parser.add_argument("--host-av-std", type=float, default=0.0, help="Stddev of host-galaxy A_V prior.")
+    parser.add_argument("--host-av-max", type=float, default=0.0, help="Upper bound of host-galaxy A_V prior.")
     # Detection criteria parameter overrides
     parser.add_argument("--snr-threshold", type=float, default=5.0, help="Primary detection SNR threshold.")
     parser.add_argument("--snr-threshold-secondary", type=float, default=3.0, help="Secondary detection SNR threshold.")
@@ -174,9 +177,9 @@ def get_model_bounds(model_name: str, z_max: float = 0.15) -> Dict[str, tuple]:
         }
     if model_name == "Metzger":
         return {
-            "mej": (0.001, 0.010),              # 0.001 to 0.010 M_sun (realistic fast ejecta)
-            "vej": (0.30, 0.70),                # 0.30c to 0.70c
-            "kappa": (10.0, 500.0),             # Opacity in cm^2 g^-1 (lanthanide-free to moderate)
+            "mej": (0.01, 0.08),               # 0.01 to 0.08 M_sun (BNS total ejecta)
+            "vej": (0.10, 0.35),               # 0.10c to 0.35c
+            "kappa": (0.3, 10.0),              # Physical grey opacity cm^2 g^-1
             "z_max": (z_max, z_max + 0.05),
         }
     raise ValueError(f"Unsupported model: {model_name}")
@@ -248,9 +251,9 @@ def build_population(
 
     if model_name == "Metzger":
         params = dict(
-            mej=0.00126,
-            vej=0.50,
-            kappa=398.0,
+            mej=0.060,
+            vej=0.15,
+            kappa=1.0,
             rate=rate,
             z_max=z_max,
         )
@@ -313,6 +316,9 @@ def run_single_simulation(
         randomize_params=args.randomize_params,
         z_max=args.z_max,
         rng=np.random.default_rng(seed),
+        host_av_mean=args.host_av_mean,
+        host_av_std=args.host_av_std,
+        host_av_max=args.host_av_max,
     )
     model_instance = build_lightcurve_model(args.model)
     det_criteria = create_detection_criteria(args)
@@ -344,6 +350,9 @@ def run_single_simulation(
         "task_id": str(task_id) if task_id is not None else None,
         "seed": seed,
         "z_max": args.z_max,
+        "host_av_mean": args.host_av_mean,
+        "host_av_std": args.host_av_std,
+        "host_av_max": args.host_av_max,
         "randomize_params": args.randomize_params,
         "elapsed_seconds": elapsed,
         "detection_criteria": detection_criteria_dict(args),

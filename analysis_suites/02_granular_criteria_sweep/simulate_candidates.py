@@ -158,6 +158,9 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Overwrite existing candidate files.",
     )
+    parser.add_argument("--host-av-mean", type=float, default=0.0, help="Mean host-galaxy A_V prior (default: 0.0).")
+    parser.add_argument("--host-av-std", type=float, default=0.0, help="Stddev of host-galaxy A_V prior.")
+    parser.add_argument("--host-av-max", type=float, default=0.0, help="Upper bound of host-galaxy A_V prior.")
     return parser.parse_args()
 
 
@@ -175,9 +178,9 @@ def get_model_bounds(model_name: str, z_max: float = 0.15) -> Dict[str, Tuple[fl
         }
     elif model_name == "Metzger":
         return {
-            "mej": (0.001, 0.010),              # 0.001 to 0.010 M_sun
-            "vej": (0.30, 0.70),                # 0.30c to 0.70c
-            "kappa": (10.0, 500.0),             # Opacity cm^2/g
+            "mej": (0.01, 0.08),               # 0.01 to 0.08 M_sun
+            "vej": (0.10, 0.35),               # 0.10c to 0.35c
+            "kappa": (0.3, 10.0),              # Physical grey opacity cm^2/g
             "z_max": (z_max, z_max),
         }
     raise ValueError(f"Unsupported model: {model_name}")
@@ -188,6 +191,9 @@ def build_population_instance(
     rate: float = 1000.0,
     randomize_params: bool = False,
     rng: Optional[Any] = None,
+    host_av_mean: float = 0.0,
+    host_av_std: float = 0.0,
+    host_av_max: float = 0.0,
 ) -> Tuple[Any, Any, Dict[str, Any]]:
     """Build population and model instances with fiducial or randomized parameters."""
     if not HAS_SURVEY_SIM:
@@ -197,12 +203,14 @@ def build_population_instance(
         rng = np.random.default_rng()
 
     z_max = 0.15
+    host_kw = dict(host_av_mean=host_av_mean, host_av_std=host_av_std, host_av_max=host_av_max)
 
     if randomize_params and rng is not None:
         bounds = get_model_bounds(model_name, z_max=z_max)
         params = {k: float(rng.uniform(low, high)) for k, (low, high) in bounds.items() if k != "z_max"}
         params["rate"] = rate
         params["z_max"] = z_max
+        params.update(host_kw)
         if model_name in {"Bu2026Fixed", "Bu2026Vary"}:
             params["vary_inclination"] = (model_name == "Bu2026Vary")
             if model_name == "Bu2026Fixed":
@@ -219,7 +227,7 @@ def build_population_instance(
         params = dict(
             log10_mej_dyn=-1.7, v_ej_dyn=0.20, ye_dyn=0.15,
             log10_mej_wind=-1.1, v_ej_wind=0.10, ye_wind=0.35,
-            inclination_em=0.45, vary_inclination=False, rate=rate, z_max=0.15
+            inclination_em=0.45, vary_inclination=False, rate=rate, z_max=0.15, **host_kw
         )
         pop = FixedBu2026KilonovaPopulation(**params)
         model = FiestaKNModel(survey="ztf")
@@ -227,13 +235,13 @@ def build_population_instance(
         params = dict(
             log10_mej_dyn=-1.7, v_ej_dyn=0.20, ye_dyn=0.15,
             log10_mej_wind=-1.1, v_ej_wind=0.10, ye_wind=0.35,
-            inclination_em=0.45, vary_inclination=True, rate=rate, z_max=0.15
+            inclination_em=0.45, vary_inclination=True, rate=rate, z_max=0.15, **host_kw
         )
         pop = FixedBu2026KilonovaPopulation(**params)
         model = FiestaKNModel(survey="ztf")
     else:  # Metzger
         params = dict(
-            mej=0.00126, vej=0.50, kappa=398.0, rate=rate, z_max=0.15
+            mej=0.060, vej=0.15, kappa=1.0, rate=rate, z_max=0.15, **host_kw
         )
         pop = FixedMetzgerKilonovaPopulation(**params)
         model = MetzgerKNModel()
@@ -278,6 +286,9 @@ def run_candidate_simulation(
     output_file: Path,
     randomize_params: bool = False,
     force_rerun: bool = False,
+    host_av_mean: float = 0.0,
+    host_av_std: float = 0.0,
+    host_av_max: float = 0.0,
 ) -> Dict[str, Any]:
     """Execute a single loose-criteria simulation run and save candidate detections."""
     output_file = Path(output_file)
@@ -292,6 +303,9 @@ def run_candidate_simulation(
         model_name=model_name,
         randomize_params=randomize_params,
         rng=rng,
+        host_av_mean=host_av_mean,
+        host_av_std=host_av_std,
+        host_av_max=host_av_max,
     )
 
     if not force_rerun and output_file.exists():
@@ -443,6 +457,9 @@ def main():
                 output_file=cand_file,
                 randomize_params=args.randomize_params,
                 force_rerun=args.force_rerun,
+                host_av_mean=args.host_av_mean,
+                host_av_std=args.host_av_std,
+                host_av_max=args.host_av_max,
             )
             gc.collect()
 

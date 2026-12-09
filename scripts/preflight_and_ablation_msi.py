@@ -3,7 +3,7 @@
 
 1. Loads both generic ``ztf_boom`` and searched ``ztf_boom_searched`` ZTF 8-year
    exposure stores sequentially in a single process so ``survey-sim`` writes its
-   ``boom_cache_v2_n*.bin`` binary caches safely without multi-writer races.
+   ``boom_cache_v3_n*.bin`` binary caches safely without multi-writer races.
 2. Runs a controlled-seed (``20261208``) 4-stage ablation for ``Bu2026Fixed`` and
    ``Bu2026Vary`` isolating:
    - ``1_generic_noiseless_rise0``   (exact 64-quadrant footprint + Planck MW/host dust + (1+z) fix)
@@ -50,7 +50,7 @@ def _cache_inventory(directory: Path) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     if not directory.is_dir():
         return items
-    for p in sorted(directory.glob("boom_cache_v2_*.bin")):
+    for p in sorted(directory.glob("boom_cache_v3_*.bin")):
         st = p.stat()
         items.append({"path": str(p), "size_bytes": int(st.st_size), "size_mb": round(st.st_size / (1024.0 * 1024.0), 2)})
     return items
@@ -149,6 +149,9 @@ def main(argv: List[str] | None = None) -> int:
             rate=args.rate,
             z_max=args.z_max,
             vary_inclination=vary_inc,
+            host_av_mean=0.0,
+            host_av_std=0.0,
+            host_av_max=0.0,
         )
 
         for stage_name, exp_src, survey_obj, is_noiseless, rise_cut in stages:
@@ -269,7 +272,7 @@ def main(argv: List[str] | None = None) -> int:
             "n_observations": int(survey_generic.n_observations),
             "duration_years": float(survey_generic.duration_years),
             "load_seconds": round(generic_load_s, 2),
-            "v2_caches": _cache_inventory(Path.home() / ".cache" / "survey-sim" / "ztf_boom"),
+            "v3_caches": _cache_inventory(Path.home() / ".cache" / "survey-sim" / "ztf_boom"),
         },
         "searched_survey": {
             "exposure_dir": str(args.exposure_dir),
@@ -277,7 +280,7 @@ def main(argv: List[str] | None = None) -> int:
             "n_observations": int(survey_searched.n_observations),
             "duration_years": float(survey_searched.duration_years),
             "load_seconds": round(searched_load_s, 2),
-            "v2_caches": _cache_inventory(Path(args.exposure_dir)),
+            "v3_caches": _cache_inventory(Path(args.exposure_dir)),
         },
         "peak_rss_gb": round(_peak_rss_gb(), 3),
         "total_elapsed_seconds": round(time.perf_counter() - t0_all, 2),

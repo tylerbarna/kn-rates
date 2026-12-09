@@ -221,6 +221,9 @@ def parse_args() -> argparse.Namespace:
         default=0.15,
         help="Redshift cutoff (default: 0.15 to avoid sample dilution while enclosing ZTF horizon).",
     )
+    parser.add_argument("--host-av-mean", type=float, default=0.0, help="Mean host-galaxy A_V prior (default: 0.0).")
+    parser.add_argument("--host-av-std", type=float, default=0.0, help="Stddev of host-galaxy A_V prior.")
+    parser.add_argument("--host-av-max", type=float, default=0.0, help="Upper bound of host-galaxy A_V prior.")
     # Standard detection criteria matching Suite 01
     parser.add_argument("--snr-threshold", type=float, default=5.0, help="Primary detection SNR threshold.")
     parser.add_argument("--snr-threshold-secondary", type=float, default=3.0, help="Secondary detection SNR threshold.")
@@ -323,7 +326,14 @@ def run_single_realization(
     out_dir = Path(args.output_dir) / canonical_model
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    pop = build_gw170817_population(canonical_model, rate=args.rate, z_max=args.z_max)
+    pop = build_gw170817_population(
+        canonical_model,
+        rate=args.rate,
+        z_max=args.z_max,
+        host_av_mean=args.host_av_mean,
+        host_av_std=args.host_av_std,
+        host_av_max=args.host_av_max,
+    )
     lc_model = build_gw170817_lightcurve_model(canonical_model)
     det_criteria = create_detection_criteria(args)
 
@@ -348,10 +358,14 @@ def run_single_realization(
 
     # Detailed metadata recording exact parameters, citations, and execution context
     model_meta = GW170817_PARAMETERS[canonical_model]
+    params_meta = {k: v for k, v in model_meta.items() if k not in {"description", "citations"}}
+    params_meta["host_av_mean"] = args.host_av_mean
+    params_meta["host_av_std"] = args.host_av_std
+    params_meta["host_av_max"] = args.host_av_max
     metadata = {
         "model": canonical_model,
         "model_family": model_meta["model_family"],
-        "parameters": {k: v for k, v in model_meta.items() if k not in {"description", "citations"}},
+        "parameters": params_meta,
         "description": model_meta["description"],
         "citations": model_meta["citations"],
         "n_transients": args.n_transients,

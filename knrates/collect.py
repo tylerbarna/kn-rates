@@ -626,9 +626,14 @@ def _check_runs(name: str, df: pd.DataFrame, errors: List[str], warnings: List[s
                     warnings.append(f"{name}: VT/efficiency for {m} varies by {spread:.1%} at z_max={zm} "
                                     f"(check normalisation)")
     if "seed" in df and df["seed"].notna().any():
-        dup = df["seed"].dropna().duplicated(keep=False)
+        non_null = df[df["seed"].notna()]
+        group_cols = [c for c in ("model", "population_type") if c in non_null.columns]
+        dup = non_null.duplicated(subset=group_cols + ["seed"], keep=False)
         if dup.any():
-            warnings.append(f"{name}: {int(dup.sum())} runs share a random seed (realisations may be correlated)")
+            warnings.append(
+                f"{name}: {int(dup.sum())} runs share a random seed within the same model "
+                f"(realisations may be correlated)"
+            )
     # Duplicate realisations (re-runs of the same task): keep the newest file
     keys = [c for c in ("model", "task_id", "run_index") if c in df.columns]
     if keys and "file_timestamp" in df:

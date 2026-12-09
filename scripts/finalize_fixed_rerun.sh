@@ -230,6 +230,33 @@ if len(s09_present) < len(s09_expected):
         "sbatch scripts/09_run_imposter_campaign.sh"
     )
 
+# Suite 10: 2 base models x 4 host dust tiers x 20 tasks (0..159)
+s10_combos = [
+    f"{bm}__{tier}"
+    for bm in ("Bu2026Fixed", "Bu2026Vary")
+    for tier in ("NoHostDust", "sGRB_Fong2022", "sGRB_DustyTail_Nugent2022", "StarFormingDisk_HighDust")
+]
+s10_missing = []
+s10_counts = {}
+for c_idx, cname in enumerate(s10_combos):
+    d = root / "10_host_dust_systematics" / cname
+    seen = set()
+    if d.is_dir():
+        for p in d.glob("*.json"):
+            if p.name.endswith(".metadata.json"):
+                continue
+            mt = re.search(r"_task_([0-9]+)_", p.name)
+            if mt:
+                seen.add(int(mt.group(1)))
+    s10_counts[cname] = len(seen)
+    for draw_idx in range(20):
+        if draw_idx not in seen:
+            s10_missing.append(c_idx * 20 + draw_idx)
+report["suites"]["suite10"] = {"counts": s10_counts, "expected": 160, "found": sum(s10_counts.values()), "missing_indices": s10_missing}
+if s10_missing:
+    report["all_complete"] = False
+    report["recovery_commands"].append(f"sbatch --array={compress_ranges(s10_missing)}%80 scripts/10_run_host_dust_systematics.sh")
+
 (root / "rerun_completion_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report, indent=2))
 PY
