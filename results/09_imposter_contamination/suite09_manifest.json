@@ -1,9 +1,10 @@
 {
   "suite": "09_imposter_contamination",
-  "exposure_source": "local_mac_generic_ztf_boom_exploratory",
-  "note": "Exploratory local ZTF exposure store (not restricted searched_images.parquet); do not overwrite Suite 01/08 MSI rate limits.",
-  "n_study9a_per_model": 200000,
+  "exposure_source": "msi_searched_ztf_boom_p123",
+  "exposure_dir": "/scratch.global/barna314/real-ztf-search/runs/full_aux_p123_20261126/ztf_boom_searched",
+  "note": "Executed on MSI searched ZTF BOOM exposure logs.",
+  "n_study9a_per_model": 150000,
   "scale_9b": 1.0,
   "seed": 20261126,
-  "elapsed_seconds": 1213.78
+  "elapsed_seconds": 2278.9
 }

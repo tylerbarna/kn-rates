@@ -193,6 +193,28 @@ def test_snapshot_api_and_collect_validation_branches(tmp_path: Path):
     assert any("share a random seed" in w for w in warns)
     assert any("dropped 1 older duplicate" in w for w in warns)
 
+    # Paired seeds shared across distinct models (e.g., Suite 10 dust tiers) must not warn
+    paired_df = pd.DataFrame([
+        {
+            "model": "Bu2026Fixed__NoHostDust", "task_id": "000", "run_index": 0, "seed": 20271217,
+            "file_timestamp": "2026-12-09_05:00:00",
+            "n_simulated": 1000, "n_detected": 100, "n_detected_sources_listed": 100,
+            "efficiency": 0.1, "efficiency_file": 0.1,
+            "vt_gpc3_yr": 0.01, "survey_duration_years": 8.0, "z_max": 0.15,
+        },
+        {
+            "model": "Bu2026Fixed__sGRB_Fong2022", "task_id": "000", "run_index": 0, "seed": 20271217,
+            "file_timestamp": "2026-12-09_05:00:01",
+            "n_simulated": 1000, "n_detected": 80, "n_detected_sources_listed": 80,
+            "efficiency": 0.08, "efficiency_file": 0.08,
+            "vt_gpc3_yr": 0.008, "survey_duration_years": 8.0, "z_max": 0.15,
+        },
+    ])
+    p_errs, p_warns = [], []
+    collect._check_runs("suite10_runs", paired_df, p_errs, p_warns)
+    assert not p_errs
+    assert not any("share a random seed" in w for w in p_warns)
+
     # Missing required columns & suite02_fiducial count != 1 & --allow-shrink
     _, req_errs, _ = collect.validate_tables({
         "suite01_runs": pd.DataFrame({"model": ["M"]}),

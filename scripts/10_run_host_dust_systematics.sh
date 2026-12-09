@@ -17,7 +17,7 @@
 #SBATCH --time=01:30:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=24g
+#SBATCH --mem=48g
 #SBATCH --tmp=4g
 #SBATCH --mail-type=END,FAIL
 #SBATCH --mail-user=barna314@umn.edu
