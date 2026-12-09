@@ -174,6 +174,10 @@ def viewing_angle(src: pd.DataFrame, runs: pd.DataFrame, lim: pd.DataFrame, lc: 
         if f in lim.index:
             st = P.style(f)
             axb.plot(np.degrees(0.45), lim.loc[f, "r95"], st["marker"], mfc="none", mec=st["color"], ms=6, mew=1.1, label=_short(f))
+    for mm in ("Metzger", "GW170817_Metzger_Mean", "GW170817_Metzger_Blue"):
+        if mm in lim.index:
+            st = P.style(mm)
+            axb.axhline(lim.loc[mm, "r95"], color=st["color"], ls="--", lw=1.0, alpha=0.85, label=f"{_short(mm)} (iso.)")
     for ref, shade in zip(selected, ["0.88", "0.94"]):
         axb.axvspan(ref["low"], ref["high"], color=shade, zorder=0)
     axb.set_yscale("log"); P.plain_log(axb, "y"); axb.set_xlim(0, 90); axb.set_xlabel(r"Viewing angle $\iota$ [deg]")
@@ -249,6 +253,7 @@ def at2017gfo_lightcurves(lc: pd.DataFrame, include_metzger: bool = False):
     curves = {"suite01": (r"Bu2026, $\iota=25.8^\circ$", P.style("Bu2026Fixed")["color"], "-")}
     if include_metzger:
         curves.update({
+            "metzger_fiducial_k1": (r"Metzger, $M_{\rm ej}=0.06\,M_\odot$, $\kappa=1$", P.style("Metzger")["color"], "--"),
             "metzger_template_k398": (r"Metzger, $\kappa=398$", P.style("Metzger")["color"], "--"),
             "metzger_blue_k0.5": (r"Metzger blue, $\kappa=0.5$", P.style("GW170817_Metzger_Blue")["color"], "-."),
             "metzger_mean_k1": (r"Metzger mean, $\kappa=1$", P.style("GW170817_Metzger_Mean")["color"], ":")})
@@ -611,4 +616,37 @@ def imposter_frontier_and_colors(
     ax3.set_ylabel(r"Unvetted purity [%] ($\mathcal{R}_{\rm KN}=100$)")
     ax3.set_title("(c) Completeness--purity frontier", fontsize=8.3)
     ax3.legend(loc="upper right", fontsize=5.3, frameon=True)
+    return fig
+
+
+def host_dust_impact(dust_df: pd.DataFrame):
+    """Suite 10: relative <VT> retention and R95 inflation across 4 host-galaxy dust priors."""
+    tiers = [t for t in A.HOST_DUST_TIER_ORDER if t in set(dust_df["dust_tier"])]
+    tier_labels = {
+        "NoHostDust": "No host dust\n(Fiducial)",
+        "sGRB_Fong2022": "Fong+22\n(0.05±0.15)",
+        "sGRB_DustyTail_Nugent2022": "Nugent+22\n(0.20±0.35)",
+        "StarFormingDisk_HighDust": "SF disk\n(0.50±0.50)",
+    }
+    models = [m for m in ("Bu2026Fixed", "Bu2026Vary") if m in set(dust_df["base_model"])]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(P.PAGE_WIDTH, 2.7))
+    xx = np.arange(len(tiers))
+    w = 0.72 / max(1, len(models))
+    for j, bm in enumerate(models):
+        sub = dust_df[dust_df["base_model"] == bm].set_index("dust_tier").reindex(tiers)
+        st = P.style(bm)
+        off = (j - (len(models) - 1) / 2) * w
+        ax1.bar(xx + off, sub["vt_ratio_vs_nodust"], width=w, color=st["color"], label=_short(bm))
+        ax2.bar(xx + off, sub["r95"], width=w, color=st["color"], yerr=sub["r95_err_mc"], capsize=2, label=_short(bm))
+    ax1.axhline(1.0, color="0.5", ls=":", lw=0.9)
+    ax1.set_xticks(xx, [tier_labels.get(t, t) for t in tiers], fontsize=7)
+    ax1.set_ylabel(r"$\langle VT\rangle / \langle VT\rangle_{\rm NoHostDust}$")
+    ax1.set_ylim(0, 1.15)
+    ax1.set_title("(a) Relative sensitive volume retention", fontsize=8.5)
+    ax1.legend(loc="lower left", fontsize=7, frameon=False)
+    ax2.set_xticks(xx, [tier_labels.get(t, t) for t in tiers], fontsize=7)
+    ax2.set_yscale("log")
+    P.plain_log(ax2, "y")
+    ax2.set_ylabel(P.RATE_LABEL)
+    ax2.set_title(r"(b) 95% rate limit $\mathcal{R}_{95}$ by host $A_V$ prior", fontsize=8.5)
     return fig

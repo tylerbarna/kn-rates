@@ -11,13 +11,13 @@
 #   - 'ensemble': Multi-sample ensemble (e.g. 3 models x 20 samples = 60 tasks,
 #     tasks 00-19 = Metzger, 20-39 = Bu2026Fixed, 40-59 = Bu2026Vary)
 #
-# MSI msismall Resource Calibration:
-#   - Memory: 64 GB per task (Standard Tier, median queue wait ~0 min, plenty for ~45 GB peak RSS)
-#   - Walltime: 03:00:00 (~1.5 hours per 1M run, ample safety cushion)
+# MSI msismall Resource Calibration (empirical telemetry: median RSS 19.00 GB, max 28.13 GB; max walltime 606s):
+#   - Memory: 64 GB per task (Standard Tier, median queue wait ~0 min, >2x headroom over 28 GB max RSS)
+#   - Walltime: 01:30:00 (ample cushion over 606s max runtime)
 #   - CPU: 4 cores per task
 # ==============================================================================
 #SBATCH -p msismall
-#SBATCH --time=03:00:00
+#SBATCH --time=01:30:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=64g
@@ -33,6 +33,7 @@ set -euo pipefail
 
 # Suppress CUPTI initialization warnings on CPU compute nodes
 export JAX_PLATFORMS=cpu
+export OMP_NUM_THREADS=4
 
 PROJECT_DIR="${PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 cd "${PROJECT_DIR}"
@@ -43,7 +44,6 @@ mkdir -p logs/02_fast_criteria_sweep results/02_granular_criteria_sweep/candidat
 if command -v module &>/dev/null; then
     module load conda 2>/dev/null || true
     module load hdf5 2>/dev/null || true
-    module load cuda/12.0 2>/dev/null || true
 fi
 
 eval "$(conda shell.bash hook 2>/dev/null || true)"
@@ -56,6 +56,9 @@ elif [ -d "$HOME/.conda/envs/simsurvey_no_gpu" ]; then
     conda activate "$HOME/.conda/envs/simsurvey_no_gpu"
 elif [ -d "${PROJECT_DIR}/.conda" ]; then
     conda activate "${PROJECT_DIR}/.conda"
+fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
 fi
 
 echo "=============================================================================="
@@ -70,7 +73,7 @@ N_SAMPLES="${N_SAMPLES:-20}"
 N_TRANSIENTS="${N_TRANSIENTS:-1000000}"
 OUTPUT_DIR="${OUTPUT_DIR:-results/02_granular_criteria_sweep/candidates}"
 RANDOMIZE_PARAMS="${RANDOMIZE_PARAMS:-0}"
-FORCE_RERUN="${FORCE_RERUN:-0}"
+FORCE_RERUN="${FORCE_RERUN:-1}"
 
 ARGS=(
     --output-dir "${OUTPUT_DIR}"

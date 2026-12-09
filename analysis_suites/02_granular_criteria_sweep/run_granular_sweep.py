@@ -457,19 +457,22 @@ def run_grid_point(
         pop = FixedBu2026KilonovaPopulation(
             log10_mej_dyn=-1.7, v_ej_dyn=0.20, ye_dyn=0.15,
             log10_mej_wind=-1.1, v_ej_wind=0.10, ye_wind=0.35,
-            inclination_em=0.45, vary_inclination=False, rate=1000.0, z_max=0.15
+            inclination_em=0.45, vary_inclination=False, rate=1000.0, z_max=0.15,
+            host_av_mean=0.0, host_av_std=0.0, host_av_max=0.0,
         )
         model = FiestaKNModel(survey="ztf")
     elif model_name == "Bu2026Vary":
         pop = FixedBu2026KilonovaPopulation(
             log10_mej_dyn=-1.7, v_ej_dyn=0.20, ye_dyn=0.15,
             log10_mej_wind=-1.1, v_ej_wind=0.10, ye_wind=0.35,
-            inclination_em=0.45, vary_inclination=True, rate=1000.0, z_max=0.30
+            inclination_em=0.45, vary_inclination=True, rate=1000.0, z_max=0.15,
+            host_av_mean=0.0, host_av_std=0.0, host_av_max=0.0,
         )
         model = FiestaKNModel(survey="ztf")
     else:
         pop = FixedMetzgerKilonovaPopulation(
-            mej=0.00126, vej=0.50, kappa=398.0, rate=1000.0, z_max=0.30
+            mej=0.060, vej=0.15, kappa=1.0, rate=1000.0, z_max=0.15,
+            host_av_mean=0.0, host_av_std=0.0, host_av_max=0.0,
         )
         model = MetzgerKNModel()
 

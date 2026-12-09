@@ -27,7 +27,7 @@ OKABE_ITO = {
 MODEL_STYLE = {
     "Bu2026Fixed": dict(label=r"Bu2026, $\iota=26^\circ$", color=OKABE_ITO["blue"], marker="o"),
     "Bu2026Vary": dict(label=r"Bu2026, isotropic $\iota$", color=OKABE_ITO["vermillion"], marker="s"),
-    "Metzger": dict(label=r"Metzger, $\kappa=398$", color=OKABE_ITO["green"], marker="^"),
+    "Metzger": dict(label=r"Metzger, $M_{\rm ej}=0.06\,M_\odot$, $\kappa=1$", color=OKABE_ITO["green"], marker="^"),
     "GW170817_Bu2026_FixedView": dict(label=r"Bu2026, $\iota=26^\circ$", color=OKABE_ITO["skyblue"], marker="o"),
     "GW170817_Bu2026_Isotropic": dict(label=r"Bu2026, isotropic $\iota$", color=OKABE_ITO["orange"], marker="s"),
     "GW170817_Metzger_Blue": dict(label=r"Metzger blue, $\kappa=0.5$", color=OKABE_ITO["purple"], marker="D"),
@@ -117,7 +117,7 @@ def suite_name(key: str) -> str:
 SHORT_LABEL = {
     "Bu2026Fixed": r"Bu2026 $\iota=26^\circ$",
     "Bu2026Vary": r"Bu2026 iso.",
-    "Metzger": r"Metzger $\kappa=398$",
+    "Metzger": r"Metzger $\kappa=1$",
     "GW170817_Bu2026_FixedView": r"Bu2026 $\iota=26^\circ$",
     "GW170817_Bu2026_Isotropic": r"Bu2026 iso.",
     "GW170817_Metzger_Blue": r"Metzger blue",

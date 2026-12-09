@@ -33,6 +33,7 @@ mkdir -p logs/02_fast_criteria_sweep results/02_granular_criteria_sweep
 # Activate Conda environment
 if command -v module &>/dev/null; then
     module load conda 2>/dev/null || true
+    module load hdf5 2>/dev/null || true
 fi
 
 eval "$(conda shell.bash hook 2>/dev/null || true)"
@@ -45,6 +46,9 @@ elif [ -d "$HOME/.conda/envs/simsurvey_no_gpu" ]; then
     conda activate "$HOME/.conda/envs/simsurvey_no_gpu"
 elif [ -d "${PROJECT_DIR}/.conda" ]; then
     conda activate "${PROJECT_DIR}/.conda"
+fi
+if [ -n "${CONDA_PREFIX:-}" ]; then
+    export PATH="${CONDA_PREFIX}/bin:${PATH}"
 fi
 
 CANDIDATES_DIR="${CANDIDATES_DIR:-results/02_granular_criteria_sweep/candidates}"
@@ -85,6 +89,10 @@ fi
 
 python analysis_suites/02_granular_criteria_sweep/fast_criteria_filter.py "${ARGS[@]}"
 
-bash scripts/update_results_snapshot.sh || echo "[WARN] snapshot update failed; previous snapshot kept"
+if [ -z "${SLURM_ARRAY_TASK_ID:-}" ]; then
+    bash scripts/update_results_snapshot.sh --suites suite02 || echo "[WARN] snapshot update failed; previous snapshot kept"
+else
+    echo "[INFO] Array task ${SLURM_ARRAY_TASK_ID}; deferring snapshot update to merge job."
+fi
 
 echo "Criteria filtering and multi-model aggregation finished at $(date)."

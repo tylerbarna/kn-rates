@@ -123,7 +123,7 @@ class CandidatePool:
 
         meta_p = Path(f"{self.filepath}.metadata.json")
         meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
-        self.z_max = float((meta.get("params") or {}).get("z_max", 0.15 if model_name in {"Bu2026Fixed", "Bu2026Vary"} else 0.30))
+        self.z_max = float((meta.get("params") or {}).get("z_max", 0.15))
 
         rs = (self.data.get("rate_summaries") or [{}])[0]
         eff_loose = float(rs.get("n_detected", 0)) / max(float(rs.get("n_simulated", 1)), 1.0)

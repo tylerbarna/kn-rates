@@ -430,3 +430,7 @@ scripts/metzger_lightcurves/target/
 
 # Separate project material; not part of this repository
 docs/real_ztf_search/
+
+# Notebook exploratory & secondary with_metzger figure outputs
+figures/
+paper/figures/with_metzger/

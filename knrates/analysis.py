@@ -427,3 +427,58 @@ def distance_quantiles(zh: pd.DataFrame, model: str, q=(0.5, 0.9, 0.99)) -> dict
         return {f"dL{int(round(p * 100))}": np.nan for p in q}
     c = np.cumsum(h.n_detected) / h.n_detected.sum()
     return {f"dL{int(round(p * 100))}": float(luminosity_distance_mpc(float(np.interp(p, c, h.z_hi)))[0]) for p in q}
+
+
+HOST_DUST_TIER_ORDER = (
+    "NoHostDust",
+    "sGRB_Fong2022",
+    "sGRB_DustyTail_Nugent2022",
+    "StarFormingDisk_HighDust",
+)
+
+
+def host_dust_sensitivity(
+    s10_runs: pd.DataFrame,
+    *,
+    eps_pipe: float = 1.0,
+    eps_pipe_err: float = 0.0,
+    n_obs: int = 0,
+) -> pd.DataFrame:
+    """Summarize Suite 10 pooled <VT>, R95, and retention ratios relative to ``NoHostDust``."""
+    if s10_runs is None or s10_runs.empty:
+        return pd.DataFrame(columns=[
+            "model", "base_model", "dust_tier", "host_av_mean", "host_av_std", "host_av_max",
+            "n_runs", "n_simulated", "n_detected", "vt_gpc3_yr", "vt_err_empirical",
+            "r95", "r95_err_mc", "vt_ratio_vs_nodust", "r95_inflation_pct",
+        ])
+    df = s10_runs.copy()
+    if "base_model" not in df or df["base_model"].isna().any():
+        parts = df["model"].astype(str).str.split("__", n=1, expand=True)
+        df["base_model"] = parts[0]
+        if parts.shape[1] > 1:
+            df["dust_tier"] = parts[1]
+    meta_cols = (
+        df.groupby("model", as_index=False)
+        .agg(
+            base_model=("base_model", "first"),
+            dust_tier=("dust_tier", "first"),
+            host_av_mean=("host_av_mean", "first") if "host_av_mean" in df else ("n_simulated", lambda _: np.nan),
+            host_av_std=("host_av_std", "first") if "host_av_std" in df else ("n_simulated", lambda _: np.nan),
+            host_av_max=("host_av_max", "first") if "host_av_max" in df else ("n_simulated", lambda _: np.nan),
+        )
+    )
+    out = summarize_runs(df, by=("model",), eps_pipe=eps_pipe, eps_pipe_err=eps_pipe_err, n_obs=n_obs)
+    out = out.merge(meta_cols, on="model", how="left")
+    ref = (
+        out[out["dust_tier"] == "NoHostDust"]
+        .set_index("base_model")[["vt_gpc3_yr", "r95"]]
+        .rename(columns={"vt_gpc3_yr": "_vt_nodust", "r95": "_r95_nodust"})
+    )
+    out = out.merge(ref, on="base_model", how="left")
+    out["vt_ratio_vs_nodust"] = out["vt_gpc3_yr"] / out["_vt_nodust"]
+    out["r95_inflation_pct"] = 100.0 * (out["r95"] / out["_r95_nodust"] - 1.0)
+    out = out.drop(columns=["_vt_nodust", "_r95_nodust"])
+    tier_rank = {t: i for i, t in enumerate(HOST_DUST_TIER_ORDER)}
+    out["_tr"] = out["dust_tier"].map(lambda t: tier_rank.get(t, 999))
+    out = out.sort_values(["base_model", "_tr"]).drop(columns=["_tr"]).reset_index(drop=True)
+    return out
