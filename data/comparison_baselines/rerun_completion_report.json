@@ -1,0 +1,100 @@
+{
+  "created_utc": "2026-12-09T05:50:07Z",
+  "suites": {
+    "model_lightcurves": {
+      "present": [
+        "bu2026_lightcurves.csv",
+        "metzger_lightcurves.csv",
+        "at2017gfo_photometry.csv"
+      ],
+      "expected": 3,
+      "found": 3
+    },
+    "suite01": {
+      "counts": {
+        "Metzger": 100,
+        "Bu2026Fixed": 100,
+        "Bu2026Vary": 100
+      },
+      "expected": 300,
+      "found": 300,
+      "missing_indices": []
+    },
+    "suite02": {
+      "counts": {
+        "Metzger": {
+          "fiducial": true,
+          "ensemble_samples": 100
+        },
+        "Bu2026Fixed": {
+          "fiducial": true,
+          "ensemble_samples": 100
+        },
+        "Bu2026Vary": {
+          "fiducial": true,
+          "ensemble_samples": 100
+        }
+      },
+      "granular_sweep_metrics_csv": true,
+      "missing_fiducial_indices": [],
+      "missing_ensemble_indices": []
+    },
+    "suite03": {
+      "found_jsons": 27,
+      "expected_jsons": 27,
+      "summary_csv": true
+    },
+    "suite07": {
+      "counts": {
+        "GW170817_Bu2026_FixedView": 100,
+        "GW170817_Bu2026_Isotropic": 100,
+        "GW170817_Metzger_Blue": 100,
+        "GW170817_Metzger_Mean": 100
+      },
+      "expected": 400,
+      "found": 400,
+      "missing_indices": []
+    },
+    "suite08": {
+      "counts": {
+        "Bu2026_Polar": 200,
+        "Bu2026_Isotropic": 200,
+        "AT2017gfo_Posterior_Polar": 200,
+        "AT2017gfo_Posterior_Isotropic": 200,
+        "BNS_NR_Population": 200
+      },
+      "expected": 1000,
+      "found": 1000,
+      "missing_indices": []
+    },
+    "suite09": {
+      "present": [
+        "wls_slope_and_rise_systematic.csv",
+        "suite09_vt_by_regime.csv",
+        "suite09_color_summary.csv",
+        "suite09_contamination_frontier.csv",
+        "suite09_fiesta_vs_parametric.csv",
+        "suite09_manifest.json"
+      ],
+      "expected": 6,
+      "found": 6
+    },
+    "suite10": {
+      "counts": {
+        "Bu2026Fixed__NoHostDust": 20,
+        "Bu2026Fixed__sGRB_Fong2022": 20,
+        "Bu2026Fixed__sGRB_DustyTail_Nugent2022": 20,
+        "Bu2026Fixed__StarFormingDisk_HighDust": 20,
+        "Bu2026Vary__NoHostDust": 20,
+        "Bu2026Vary__sGRB_Fong2022": 20,
+        "Bu2026Vary__sGRB_DustyTail_Nugent2022": 20,
+        "Bu2026Vary__StarFormingDisk_HighDust": 20
+      },
+      "expected": 160,
+      "found": 160,
+      "missing_indices": []
+    }
+  },
+  "recovery_commands": [],
+  "all_complete": true
+}
